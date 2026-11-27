@@ -1,24 +1,18 @@
 #!/usr/bin/env python3
 """
-Given a case study, this script:
-  1. Loads the Petri net model (.pnml) and the test log.
-  2. Learns the simulation parameters ONCE -- or loads them from a cached
-     JSON file (case_studies/<case_study>/discovery_output/simulator_params_<case_study>.json)
-     if one already exists, skipping the expensive discovery step (and even
-     the .xes log parsing) entirely. Use --force_rediscover to bypass the
-     cache and regenerate it.
-  3. Simulates the baseline scenario.
-  4. Simulates the recommendations for 'exhaustive' and 'nsga2' methods, k
-     ranks per method (k=1 by default -- one recommendation per case). Each
-     rank reads its own recommendations_{case_study}_{method}_top{rank}of{k}.csv
-     (see 3_run_experiment.py's run_experiment_top_k).
-  5. Saves the simulated log(s) as CSV files under
-     case_studies/<case_study>/prosit_simulation_results/<method>/<rank>/
+Step 4b: given a case study, this script:
+  1. Loads the simulator: the Petri net and its simulation parameters, cached by 4a_discover_simulator.py under
+     outputs/4_simulation/<case_study>/simulator/ (run 4a first: this script never discovers them).
+  2. Loads the test log (the prefixes of the cases running at t_split).
+  3. Simulates the baseline scenario (no recommendation) -> outputs/4_simulation/<case_study>/baseline/.
+  4. Simulates the recommendations, k ranks (k=1 by default -- one recommendation per case). Each
+     rank reads its own recommendations_{case_study}_exhaustive_top{rank}of{k}.csv (3a_recommend.py) and saves
+     the simulated logs sim_<i>.csv under outputs/4_simulation/<case_study>/exhaustive/<rank>/.
+  5. Writes outputs/4_simulation/<case_study>/simulation_summary.txt.
 
-Usage:
-    python 4_run_recommendation_simulation.py --case_study bpi17_before --n_sim 10 --k 5
-    python 4_run_recommendation_simulation.py --case_study bpi17_before --n_sim 10 --force_rediscover
-    python 4_run_recommendation_simulation.py --case_study bpi17_before --n_sim 10 --k 5 --force_rediscover
+Usage (from the repository root):
+    python pipeline/4_simulation/4b_simulate.py --case_study bpi17_before --n_sim 10 --k 5
+    python pipeline/4_simulation/4b_simulate.py --case_study BAC --k 5 --summary_only
 """
 import argparse
 import sys
@@ -31,39 +25,36 @@ from typing import List, Optional
 import numpy as np
 import pandas as pd
 import pm4py
-from pm4py.objects.log.importer.xes import importer as xes_importer
 
-from utils.simulation_functions import build_recommender_df
-from utils.pre_processing_functions import convert_dtypes_bpi12, remove_short_traces, MIN_CASE_EVENTS
-from utils.get_features import get_features
+from common import config, paths
+from simulation.simulation_functions import build_recommender_df
+from simulation.simulator_discovery import PETRI_NETS, load_cached_parameters, petri_net_path
+from preprocessing.train_test_split import load_split_time
+from preprocessing.pre_processing_functions import convert_dtypes_bpi12
+from preprocessing.get_features import get_features
 
-from prosit.simulator import SimulatorParameters, SimulatorEngine
+from prosit.simulator import SimulatorEngine
 
 warnings.filterwarnings("ignore")
 
 # ---------------------------------------------------------------------------
 # Event log column names (constants)
 # ---------------------------------------------------------------------------
-CASE_ID_NAME = "case:concept:name"
-START_DATE_NAME = "start:timestamp"
-END_DATE_NAME = "time:timestamp"
-ACTIVITY_COLUMN_NAME = "concept:name"
-RESOURCE_COLUMN_NAME = "org:resource"
-
-# Petri nets in case_studies/<case_study>/discovery_output/ (see discovery/):
-#   fitness1   -> petri_net_fitness1_<cs>.pnml   (discovery/petri_net_discovery_fitness1.py): replays the whole log,
-#                 so every recommendation of step 3 can be applied -- default since 2026-10-09
-#   bestfscore -> petri_net_bestfscore_<cs>.pnml (discovery/petri_net_discovery.py): Split Miner, best F-score
-PETRI_NETS = ("fitness1", "bestfscore")
+CASE_ID_NAME = config.case_id_name
+START_DATE_NAME = config.start_date_name
+END_DATE_NAME = config.end_date_name
+ACTIVITY_COLUMN_NAME = config.activity_column_name
+RESOURCE_COLUMN_NAME = config.resource_column_name
+METHOD = config.METHOD
 
 
 def parse_args():
     parser = argparse.ArgumentParser(
-        description="Run the full simulation pipeline (Baseline, Exhaustive, NSGA2) for a given case study."
+        description="Simulate the baseline and the recommendations of a case study (step 4b)."
     )
     parser.add_argument(
         "--case_study", type=str, default="BAC",
-        help="Name of the case study folder under case_studies/ (default: BAC)",
+        help="Case study (default: BAC)",
     )
     parser.add_argument(
         "--n_sim", type=int, default=10,
@@ -71,9 +62,9 @@ def parse_args():
     )
     parser.add_argument(
         "--k", type=int, default=5,
-        help="Number of diverse recommendation ranks to simulate per method (default: 5). "
-             "Expects recommendations_{case_study}_{method}_top{rank}of{k}.csv files "
-             "(rank 1..k) and saves results under prosit_simulation_results/<method>/<rank>/.",
+        help="Number of diverse recommendation ranks to simulate (default: 5). "
+             "Expects recommendations_{case_study}_exhaustive_top{rank}of{k}.csv files "
+             "(rank 1..k) and saves results under outputs/4_simulation/<case_study>/exhaustive/<rank>/.",
     )
     parser.add_argument(
         "--case_ids", type=str, default=None,
@@ -81,19 +72,11 @@ def parse_args():
              "If omitted, all cases in the test log are simulated.",
     )
     parser.add_argument(
-        "--base_dir", type=str, default=".",
-        help="Base directory containing the case_studies/ folder.",
-    )
-    parser.add_argument(
-        "--force_rediscover", action="store_true",
-        help="Ignore any cached simulation parameters and re-run discovery from "
-             "the event log, overwriting the cache.",
-    )
-    parser.add_argument(
         "--petri_net", choices=PETRI_NETS, default="fitness1",
         help="Petri net simulated: 'fitness1' (default; petri_net_fitness1_<case_study>.pnml, replays the whole log "
              "so every recommendation can be applied) or 'bestfscore' (petri_net_bestfscore_<case_study>.pnml, the "
-             "Split Miner net with the best F-score used before 2026-10-09). Each net has its own parameters cache.",
+             "Split Miner net with the best F-score used before 2026-10-09). Each net has its own parameters cache "
+             "(4a_discover_simulator.py --petri_net).",
     )
     parser.add_argument(
         "--legacy_routing", action="store_true",
@@ -125,106 +108,38 @@ def parse_args():
     )
     parser.add_argument(
         "--summary_only", action="store_true",
-        help="Do not simulate: only rebuild 4_simulation_summary_<case_study>.txt from the results on disk.",
+        help="Do not simulate: only rebuild outputs/4_simulation/<case_study>/simulation_summary.txt from the "
+             "results on disk.",
     )
     return parser.parse_args()
 
 
-def _find_xes_log(case_dir: Path, case_study: str) -> Path:
-    """Locate the historical .xes event log for this case study.
-
-    Tries the case-sensitive convention `log_<case_study>.xes` first, then
-    falls back to the single `log_*.xes` file in case_dir -- filename casing
-    isn't consistent across case studies (e.g. case_studies/BPI12/ actually
-    contains log_bpi12.xes, lowercase, not log_BPI12.xes).
-
-    Raises:
-        FileNotFoundError: if no .xes file can be found unambiguously.
-    """
-    exact = case_dir / f"log_{case_study}.xes"
-    if exact.exists():
-        return exact
-
-    candidates = sorted(case_dir.glob("log_*.xes"))
-    if len(candidates) == 1:
-        return candidates[0]
-    if not candidates:
-        raise FileNotFoundError(
-            f"No .xes event log found under {case_dir} (tried {exact.name} "
-            f"and log_*.xes). Discovery needs the historical log to learn "
-            f"simulation parameters from."
-        )
-    raise FileNotFoundError(
-        f"Ambiguous .xes event log under {case_dir}: found {[c.name for c in candidates]}, "
-        f"none named {exact.name}. Rename the intended one or pass a matching case_study."
-    )
-
-
-def setup_simulator(case_dir: Path, case_study: str, force_rediscover: bool, legacy_routing: bool = False,
-                    petri_net: str = "fitness1") -> SimulatorEngine:
-    """Load the Petri net for this case study and build a SimulatorEngine for it, loading its simulation parameters from cache when possible, discovering them from the .xes log otherwise.
-
-    discover_from_eventlog is the expensive step (resource discovery, feature building/alignment, transition weights, calendars, execution/waiting/arrival time discovery -- typically 3-5 minutes). Since it depends only on the log (not on n_sim, case_ids, or the method being simulated), the discovered parameters are cached to disk the first time and reused on every subsequent run; when the cache hits, the .xes log isn't even parsed.
+def setup_simulator(case_study: str, legacy_routing: bool = False, petri_net: str = "fitness1") -> SimulatorEngine:
+    """Build the SimulatorEngine of this case study from its Petri net and the simulation parameters cached by
+    4a_discover_simulator.py (outputs/4_simulation/<case_study>/simulator/).
 
     Args:
-        case_dir: case_studies/<case_study>/ directory.
-        case_study: name of the case study (e.g. "BPI12", "bac").
-        force_rediscover: if True, ignore any existing parameters cache and regenerate it.
+        case_study: name of the case study (e.g. "BPI12", "BAC").
         legacy_routing: if True, simulate with the previous routing (per-transition weights and
-            per-resource waiting times) instead of "time first, then route". A cache without the
-            time-first models is otherwise rediscovered.
-        petri_net: which net of discovery_output/ to simulate, "fitness1" (default) or "bestfscore"
-            (see PETRI_NETS). The parameters cache is named after the net, so the two never mix.
+            per-resource waiting times) instead of "time first, then route"; a cache without the
+            time-first models is accepted only then.
+        petri_net: which net to simulate, "fitness1" (default) or "bestfscore" (see PETRI_NETS). The
+            parameters cache is named after the net, so the two never mix.
 
     Returns:
         A ready-to-use SimulatorEngine.
+
+    Raises:
+        FileNotFoundError: if there is no usable cache (run 4a_discover_simulator.py first).
     """
-    if petri_net not in PETRI_NETS:
-        raise ValueError(f"petri_net must be one of {PETRI_NETS}, got {petri_net!r}")
-    net_stem = f"petri_net_{petri_net}_{case_study}"
-    pnml_path = case_dir / "discovery_output" / f"{net_stem}.pnml"
-    params_cache_path = case_dir / "discovery_output" / f"simulator_params_{case_study}_{net_stem}.json"
-
-    if not pnml_path.exists():
-        script = "petri_net_discovery_fitness1.py" if petri_net == "fitness1" else "petri_net_discovery.py"
+    pnml_path = petri_net_path(case_study, petri_net)
+    params_cache_path = paths.simulator_params(case_study, pnml_path)
+    params = load_cached_parameters(pnml_path, params_cache_path, require_time_first=not legacy_routing)
+    if params is None:
         raise FileNotFoundError(
-            f"No Petri net found at {pnml_path}. This script only discovers "
-            f"the *simulation parameters* (from the .xes log, cached to "
-            f"{params_cache_path.name}) -- it does not mine the Petri net "
-            f"structure itself. Generate the .pnml first: python discovery/{script}"
+            f"No usable simulation parameters at {params_cache_path}: run first\n"
+            f"    python pipeline/4_simulation/4a_discover_simulator.py --case_study {case_study} --petri_net {petri_net}"
         )
-    print(f"Loading Petri net: {pnml_path}")
-    net, im, fm = pm4py.read_pnml(str(pnml_path))
-
-    params = SimulatorParameters(net, im, fm)
-    cache_valid = False
-    if params_cache_path.exists() and not force_rediscover:
-        print(f"Loading cached simulation parameters: {params_cache_path}")
-        try:
-            params.from_json(str(params_cache_path))
-            cache_valid = True
-            print("Simulation parameters loaded from cache successfully.\n")
-            if params.time_first_models is None and not legacy_routing:
-                # cache written before the time-first models existed
-                print("WARNING: the cached parameters have no time-first models; rediscovering them.\n")
-                cache_valid = False
-        except ValueError as exc:
-            print(f"WARNING: Cached simulator parameters are invalid: {exc}")
-            print("Regenerating simulation parameters from the event log...\n")
-            params_cache_path.unlink(missing_ok=True)
-
-    if not cache_valid:
-        log_path = _find_xes_log(case_dir, case_study)
-        print(f"Loading event log: {log_path}")
-        # whole log (training and test cases), without the cases removed by the preprocessing, like the Petri net
-        log = remove_short_traces(xes_importer.apply(str(log_path)))
-
-        print(f"Discovering simulation parameters from the whole event log without the cases with fewer than "
-              f"{MIN_CASE_EVENTS} events ({len(log)} cases; this can take a few minutes)...")
-        params.discover_from_eventlog(log, max_depth_tree=3)
-        params_cache_path.parent.mkdir(parents=True, exist_ok=True)
-        params.to_json(str(params_cache_path))
-        print(f"Cached simulation parameters to {params_cache_path}\n")
 
     engine = SimulatorEngine(params)
     engine.use_time_first = not legacy_routing
@@ -232,13 +147,12 @@ def setup_simulator(case_dir: Path, case_study: str, force_rediscover: bool, leg
     return engine
 
 
-def load_inputs(case_dir: Path, case_study: str, case_ids_path: Optional[str]) -> tuple[pd.DataFrame, Optional[List[str]]]:
+def load_inputs(case_study: str, case_ids_path: Optional[str]) -> tuple[pd.DataFrame, Optional[List[str]]]:
     """Load the test log, reduced to the columns needed for simulation, and the optional case-id filter.
 
     The test log is restricted to the base event-log columns plus whatever case-specific (continuous/categorical) feature columns get_features() declares for this case study -- everything else is dropped.
 
     Args:
-        case_dir: case_studies/<case_study>/ directory.
         case_study: name of the case study, used to look up its feature list.
         case_ids_path: optional path to a text file with one case id per line.
 
@@ -246,7 +160,7 @@ def load_inputs(case_dir: Path, case_study: str, case_ids_path: Optional[str]) -
         (clean_prev_log, case_ids): the reduced test log, and the case-id
         filter list (None if case_ids_path was not provided).
     """
-    test_log_path = case_dir / "test_log.csv"
+    test_log_path = paths.preprocessing_dir(case_study) / "test_log.csv"
     print(f"Loading test log (running traces): {test_log_path}")
     # case ids and resources as text for every scenario: the simulator's resources come from the .xes log
     # (strings), and BPI12's numeric resource ids read as integers matched none of them in the baseline,
@@ -302,7 +216,7 @@ def reset_output_folder(folder: Path) -> None:
     The diagnostic CSVs (sim_<i>_unreachable_recommendations.csv,
     excluded_no_recommendation.csv, ...) are written only when there is something
     to report, so without this a stale one from an earlier run would survive next
-    to the fresh sim_<i>.csv files -- and 5_result_computation.py reads every
+    to the fresh sim_<i>.csv files -- and 5a_build_evaluation_tables.py reads every
     sim_*_unreachable_recommendations.csv it finds to exclude runs.
     """
     folder.mkdir(parents=True, exist_ok=True)
@@ -314,7 +228,7 @@ def save_engine_diagnostics(sim_engine, sim_folder: Path, run_index: int) -> Non
     """Persist the SimulatorEngine's post-run diagnostics as CSVs next to sim_<run_index>.csv
     (when non-empty), and print a terse case-count summary.
 
-    - last_unreachable_recommendations: a requested recommendation could not legally be reached from the replayed prefix marking (exhaustive/nsga2 runs only). This should be 0 for baseline, since baseline never resolves a recommendation.
+    - last_unreachable_recommendations: a requested recommendation could not legally be reached from the replayed prefix marking (recommendation runs only). This should be 0 for baseline, since baseline never resolves a recommendation.
     - last_runaway_cases: a case fired >= max_events_per_case simulated events without reaching the final marking and was force-truncated by SimulatorEngine.apply()'s safety valve. Should be 0: every prefix marking is now reconstructed via alignment, which is always legally reachable, and the net is a sound workflow net -- so every case is structurally guaranteed to be able to complete.
     - last_non_fitting_prefixes: the net cannot replay the historical prefix for a case exactly, and the alignment used instead needed at least one "log move" (a logged activity the model could not explain at all). Saved for reference only, not printed -- it does not affect completability.
     - last_model_inserted_activities: the historical prefix for a case needed at least one visible activity inserted by the model that is not actually present in the log (the model considers it a necessary step the log just didn't record). Never written to the output log; does affect that case's activity-history counts going forward.
@@ -349,23 +263,7 @@ def save_engine_diagnostics(sim_engine, sim_folder: Path, run_index: int) -> Non
               f"activities in progress completed first: {st['running_completed']} (not reachable: {st['running_unreachable']})")
 
 
-def load_split_time(case_dir: Path) -> pd.Timestamp:
-    """The train/test split time t_split the test prefixes were cut at.
-
-    Not stored by 1_data_preprocessing.py, but recoverable exactly: t_split is the completion
-    time of one training trace and every training trace completes by t_split, so it is the
-    latest time:timestamp in train_data.csv. Checked against the prefixes it must bound.
-    """
-    train_ends = pd.read_csv(case_dir / "train_data.csv", usecols=[END_DATE_NAME])[END_DATE_NAME]
-    split_time = pd.to_datetime(train_ends, format="mixed").max()
-    prefix_ends = pd.to_datetime(pd.read_csv(case_dir / "test_log.csv", usecols=[END_DATE_NAME])[END_DATE_NAME], format="mixed")
-    if prefix_ends.max() > split_time:
-        raise ValueError(f"test_log.csv has events after the split time {split_time} recovered from train_data.csv.")
-    print(f"Split time (continuations are simulated from here): {split_time}")
-    return split_time
-
-
-def load_running_activities(case_dir: Path, split_time: pd.Timestamp) -> dict:
+def load_running_activities(case_study: str, split_time: pd.Timestamp) -> dict:
     """Activities in progress at the split: started by split_time and not completed by then.
 
     Only what is known at the split is returned -- activity, resource and start; the end of the
@@ -376,6 +274,7 @@ def load_running_activities(case_dir: Path, split_time: pd.Timestamp) -> dict:
         {case id (str): (activity, resource, start)}, the earliest-started one if several.
     """
     cols = [CASE_ID_NAME, ACTIVITY_COLUMN_NAME, RESOURCE_COLUMN_NAME, START_DATE_NAME, END_DATE_NAME]
+    case_dir = paths.preprocessing_dir(case_study)
     df = pd.read_csv(case_dir / "test_data.csv", usecols=cols, dtype={CASE_ID_NAME: str, RESOURCE_COLUMN_NAME: str})
     df[START_DATE_NAME] = pd.to_datetime(df[START_DATE_NAME], format="mixed")
     df[END_DATE_NAME] = pd.to_datetime(df[END_DATE_NAME], format="mixed")
@@ -390,7 +289,7 @@ def load_running_activities(case_dir: Path, split_time: pd.Timestamp) -> dict:
 
 
 def run_simulation_batch(sim_engine: SimulatorEngine, log_input: pd.DataFrame, out_folder: Path, n_sim: int, label: str = "", resume_time: Optional[pd.Timestamp] = None, running_activities: Optional[dict] = None, busy_at_split: Optional[set] = None) -> None:
-    """Run SimulatorEngine.apply() n_sim times against the same input log, saving each run's result and diagnostics. Shared by the baseline and the exhaustive/nsga2 methods.
+    """Run SimulatorEngine.apply() n_sim times against the same input log, saving each run's result and diagnostics. Shared by the baseline and the recommendation ranks.
 
     Args:
         sim_engine: the SimulatorEngine to run.
@@ -416,8 +315,8 @@ def run_simulation_batch(sim_engine: SimulatorEngine, log_input: pd.DataFrame, o
         save_engine_diagnostics(sim_engine, out_folder, i + 1)
 
 
-def run_baseline_simulation(sim_engine: SimulatorEngine, clean_prev_log: pd.DataFrame, case_ids: Optional[List[str]], case_dir: Path, n_sim: int, resume_time: Optional[pd.Timestamp] = None, running_activities: Optional[dict] = None, busy_at_split: Optional[set] = None) -> None:
-    """Run the baseline scenario (no recommendations applied) n_sim times and save the results under case_dir/prosit_simulation_results/baseline/.
+def run_baseline_simulation(sim_engine: SimulatorEngine, clean_prev_log: pd.DataFrame, case_ids: Optional[List[str]], case_study: str, n_sim: int, resume_time: Optional[pd.Timestamp] = None, running_activities: Optional[dict] = None, busy_at_split: Optional[set] = None) -> None:
+    """Run the baseline scenario (no recommendations applied) n_sim times and save the results under outputs/4_simulation/<case_study>/baseline/.
 
     Every case is given a sentinel "no recommendation" value, so the simulator never resolves an actual recommendation and simply continues each case probabilistically.
 
@@ -425,14 +324,14 @@ def run_baseline_simulation(sim_engine: SimulatorEngine, clean_prev_log: pd.Data
         sim_engine: the SimulatorEngine to run.
         clean_prev_log: the case-specific-columns-only test log.
         case_ids: optional case id filter.
-        case_dir: case_studies/<case_study>/ directory.
+        case_study: name of the case study.
         n_sim: number of simulation runs to perform.
         resume_time: the split time; passed through to run_simulation_batch. Optional.
         running_activities: activities in progress at the split ({case id: (activity, resource, start)}); passed through to SimulatorEngine.apply. Optional.
         busy_at_split: ids of the cases with an activity in progress at the split, used without knowing which activity; passed through to SimulatorEngine.apply. Optional.
     """
     print("=== STARTING BASELINE SIMULATION ===")
-    baseline_folder = case_dir / "prosit_simulation_results" / "baseline"
+    baseline_folder = paths.simulation_runs_dir(case_study)
     reset_output_folder(baseline_folder)
 
     sentinel_act = f"__NO_RECOMMENDATION__{uuid.uuid4().hex}"
@@ -523,7 +422,7 @@ def _simulate_recommendation_file(
         rec_df = rec_df.loc[~missing_mask].reset_index(drop=True)
 
     current_prev_log = clean_prev_log.copy()
-    if case_study.upper() in ("BPI12_NOT_REORDERED", "BPI12_NOT_REORDERED_SIM", "BPI12", "BPI12_SIM"):
+    if case_study in config.BPI12_DTYPES_CASE_STUDIES:
         print(f"{prefix}Applying BPI12 specific data type conversions...")
         rec_df = convert_dtypes_bpi12(rec_df, "simulation_prep")
         current_prev_log = convert_dtypes_bpi12(current_prev_log, "simulation")
@@ -556,7 +455,6 @@ def _simulate_recommendation_file(
 
 def run_recommendation_simulations(
     sim_engine: SimulatorEngine,
-    case_dir: Path,
     case_study: str,
     clean_prev_log: pd.DataFrame,
     case_ids: Optional[List[str]],
@@ -566,16 +464,16 @@ def run_recommendation_simulations(
     running_activities: Optional[dict] = None,
     busy_at_split: Optional[set] = None,
 ) -> None:
-    """Run the 'exhaustive' and 'nsga2' recommendation methods (whichever have recommendation files available) n_sim times each per rank, saving the results under case_dir/prosit_simulation_results/<method>/<rank>/.
+    """Run the recommendations of every rank n_sim times, saving the results under outputs/4_simulation/<case_study>/exhaustive/<rank>/.
 
     k is the number of diverse recommendations per case produced upstream
     (see select_top_k_pareto_actions / compute_recommendations_top_k /
-    run_experiment_top_k). For each method and each rank in 1..k, this loads
-    `recommendations_{case_study}_{method}_top{rank}of{k}.csv` and saves
-    results under prosit_simulation_results/<method>/<rank>/ -- one
+    run_experiment_top_k). For each rank in 1..k, this loads
+    `recommendations_{case_study}_exhaustive_top{rank}of{k}.csv` and saves
+    results under outputs/4_simulation/<case_study>/exhaustive/<rank>/ -- one
     subfolder per rank, so runs don't overwrite each other.
 
-    Each (method, rank) combination is independent: a missing file for one
+    Each rank is independent: a missing file for one
     rank only skips that rank (with a warning), it doesn't stop the others.
     Cases with no recommendation at all within a loaded file are excluded
     from that simulation run (not filled in with historical fallback, not a
@@ -583,46 +481,43 @@ def run_recommendation_simulations(
 
     Args:
         sim_engine: the SimulatorEngine to run.
-        case_dir: case_studies/<case_study>/ directory.
         case_study: name of the case study.
         clean_prev_log: the case-specific-columns-only test log.
         case_ids: optional case id filter.
-        n_sim: number of simulation runs to perform per method/rank.
-        k: number of recommendation ranks to simulate per method. Defaults to 1.
+        n_sim: number of simulation runs to perform per rank.
+        k: number of recommendation ranks to simulate. Defaults to 1.
         resume_time: the split time; passed through to run_simulation_batch. Optional.
         running_activities: activities in progress at the split ({case id: (activity, resource, start)}); passed through to SimulatorEngine.apply. Optional.
         busy_at_split: ids of the cases with an activity in progress at the split, used without knowing which activity; passed through to SimulatorEngine.apply. Optional.
 
     Raises:
         ValueError: if k < 1, or if case_ids filtering leaves no matching
-            rows for a method/rank.
+            rows for a rank.
     """
     if k < 1:
         raise ValueError(f"k must be >= 1, got {k}.")
 
-    #for method in ["exhaustive", "nsga2"]:
-    for method in ["exhaustive"]:
-        print(f"=== STARTING {method.upper()} SIMULATION (k={k}) ===")
+    print(f"=== STARTING {METHOD.upper()} SIMULATION (k={k}) ===")
 
-        for rank in range(1, k + 1):
-            csv_path = case_dir / "recommendations" / f"recommendations_{case_study}_{method}_top{rank}of{k}.csv"
-            sim_folder = case_dir / "prosit_simulation_results" / method / str(rank)
-            rank_label = f"{method.upper()} rank {rank}/{k}"
+    for rank in range(1, k + 1):
+        csv_path = paths.recommendation_file(case_study, rank, k)
+        sim_folder = paths.simulation_runs_dir(case_study, rank)
+        rank_label = f"{METHOD.upper()} rank {rank}/{k}"
 
-            print(f"--- {rank_label} ---")
+        print(f"--- {rank_label} ---")
 
-            if not csv_path.exists():
-                print(f"WARNING: Recommendation file {csv_path} not found. Skipping {rank_label}.")
-                print("-" * 50)
-                continue
+        if not csv_path.exists():
+            print(f"WARNING: Recommendation file {csv_path} not found. Skipping {rank_label}.")
+            print("-" * 50)
+            continue
 
-            reset_output_folder(sim_folder)
-            _simulate_recommendation_file(
-                sim_engine, csv_path, sim_folder, case_study, clean_prev_log, case_ids, n_sim,
-                label=rank_label, resume_time=resume_time, running_activities=running_activities, busy_at_split=busy_at_split,
-            )
+        reset_output_folder(sim_folder)
+        _simulate_recommendation_file(
+            sim_engine, csv_path, sim_folder, case_study, clean_prev_log, case_ids, n_sim,
+            label=rank_label, resume_time=resume_time, running_activities=running_activities, busy_at_split=busy_at_split,
+        )
 
-            print(f"{rank_label} simulation finished successfully!\n")
+        print(f"{rank_label} simulation finished successfully!\n")
 
 
 def _read_diagnostic(folder: Path, run_index: int, suffix: str) -> pd.DataFrame:
@@ -634,22 +529,21 @@ def _read_diagnostic(folder: Path, run_index: int, suffix: str) -> pd.DataFrame:
     return pd.read_csv(path, dtype={CASE_ID_NAME: str})
 
 
-def write_simulation_summary(case_dir: Path, case_study: str, k: int, out_path: Path, method: str = "exhaustive") -> None:
+def write_simulation_summary(case_study: str, k: int, out_path: Path, method: str = METHOD) -> None:
     """Summary of the simulations of a case study, rebuilt from what is on disk under
-    prosit_simulation_results/ (baseline/ and <method>/<rank>/) and recommendations/.
+    outputs/4_simulation/<case_study>/ (baseline/ and exhaustive/<rank>/) and outputs/3_recommendations/.
 
     For every scenario: how many test cases are simulated (a rank only simulates the cases with a
     recommendation at that rank), and in how many the recommendation could not be applied
     ("unreachable": not enabled and not reachable through silent transitions from the replayed prefix
     marking). Such a case is not stopped: the simulator drops the recommendation and continues it as a
-    free simulation, and 5_result_computation.py excludes that run of that case. So a case is lost for
+    free simulation, and 5a_build_evaluation_tables.py excludes that run of that case. So a case is lost for
     step 5 only when its recommendation is unreachable in EVERY run.
     """
-    sim_root = case_dir / "prosit_simulation_results"
-    test_cases = pd.read_csv(case_dir / "test_log.csv", usecols=[CASE_ID_NAME], dtype={CASE_ID_NAME: str})[CASE_ID_NAME].nunique()
-    scenarios = [("baseline", sim_root / "baseline", None)] + [
-        (f"rank {r}/{k}", sim_root / method / str(r),
-         case_dir / "recommendations" / f"recommendations_{case_study}_{method}_top{r}of{k}.csv")
+    test_cases = pd.read_csv(paths.preprocessing_dir(case_study) / "test_log.csv", usecols=[CASE_ID_NAME],
+                             dtype={CASE_ID_NAME: str})[CASE_ID_NAME].nunique()
+    scenarios = [("baseline", paths.simulation_runs_dir(case_study), None)] + [
+        (f"rank {r}/{k}", paths.simulation_runs_dir(case_study, r), paths.recommendation_file(case_study, r, k))
         for r in range(1, k + 1)
     ]
 
@@ -701,7 +595,7 @@ def write_simulation_summary(case_dir: Path, case_study: str, k: int, out_path: 
                 activities.append({"scenario": name, "recommended activity": act, "unreachable cases": n})
 
     lines = ["=" * 110, f"SIMULATION SUMMARY - {case_study} ({method})",
-             f"Written by 4_run_recommendation_simulation.py - {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}",
+             f"Written by 4b_simulate.py - {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}",
              f"Test cases (prefixes in test_log.csv): {test_cases}", "=" * 110,
              "simulated          : test cases with a recommendation at this rank (step 3): only these are continued",
              "                     by the simulator (all of them for the baseline). % of test: share of the test cases.",
@@ -721,6 +615,7 @@ def write_simulation_summary(case_dir: Path, case_study: str, k: int, out_path: 
         lines += ["(c) Most frequent unreachable recommended activities (cases, >=1 run)",
                   pd.DataFrame(activities).to_string(index=False), ""]
     lines += notes
+    paths.ensure_dir(out_path.parent)
     out_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
     print("\n".join(lines))
     print(f"Saved {out_path}")
@@ -728,40 +623,37 @@ def write_simulation_summary(case_dir: Path, case_study: str, k: int, out_path: 
 
 def main():
     args = parse_args()
-    sys.path.append(args.base_dir)
 
-    case_dir = Path(args.base_dir) / "case_studies" / args.case_study
-    # in multi_obj/ (next to this script), not under case_studies/
-    summary_path = Path(__file__).resolve().parent / f"4_simulation_summary_{args.case_study}.txt"
+    summary_path = paths.simulation_summary(args.case_study)
 
     if args.summary_only:
-        write_simulation_summary(case_dir, args.case_study, args.k, summary_path)
+        write_simulation_summary(args.case_study, args.k, summary_path)
         return
 
-    sim_engine = setup_simulator(case_dir, args.case_study, args.force_rediscover, args.legacy_routing, args.petri_net)
+    sim_engine = setup_simulator(args.case_study, args.legacy_routing, args.petri_net)
     sim_engine.recommendation_wait = args.recommendation_wait
     if not args.legacy_routing:
         print(f"Wait before a recommended activity: {args.recommendation_wait}\n")
-    clean_prev_log, case_ids = load_inputs(case_dir, args.case_study, args.case_ids)
-    split_time = load_split_time(case_dir)
+    clean_prev_log, case_ids = load_inputs(args.case_study, args.case_ids)
+    split_time = load_split_time(args.case_study)
     resume, running, busy = None, None, None
     if args.decision_at_split or args.complete_running_activities:
         resume = split_time
         if args.complete_running_activities and not args.legacy_routing:
             # behaviour before 2026-10-07: activities in progress at the split completed first
-            running = load_running_activities(case_dir, split_time)
+            running = load_running_activities(args.case_study, split_time)
         elif not args.legacy_routing:
             # only the FACT that a case is busy at the split is used, not which activity
-            busy = set(load_running_activities(case_dir, split_time))
+            busy = set(load_running_activities(args.case_study, split_time))
     else:
         # default: the decision is taken right after the last activity completed before the split -- exactly the
         # information the recommender has -- and the continuation is simulated from there with no constraint;
         # t_split only selects the test prefixes
         print("Decision right after the last completed activity of each prefix: no constraint from the split time.")
 
-    run_baseline_simulation(sim_engine, clean_prev_log, case_ids, case_dir, args.n_sim, resume_time=resume, running_activities=running, busy_at_split=busy)
-    run_recommendation_simulations(sim_engine, case_dir, args.case_study, clean_prev_log, case_ids, args.n_sim, args.k, resume_time=resume, running_activities=running, busy_at_split=busy)
-    write_simulation_summary(case_dir, args.case_study, args.k, summary_path)
+    run_baseline_simulation(sim_engine, clean_prev_log, case_ids, args.case_study, args.n_sim, resume_time=resume, running_activities=running, busy_at_split=busy)
+    run_recommendation_simulations(sim_engine, args.case_study, clean_prev_log, case_ids, args.n_sim, args.k, resume_time=resume, running_activities=running, busy_at_split=busy)
+    write_simulation_summary(args.case_study, args.k, summary_path)
 
 
 if __name__ == "__main__":

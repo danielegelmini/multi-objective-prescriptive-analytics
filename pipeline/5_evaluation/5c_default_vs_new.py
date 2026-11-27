@@ -1,55 +1,51 @@
 """
-9b_recommendations_vs_default_step.py
+5c_default_vs_new.py
 
 Are the recommended next steps different from what the running case would do anyway?
 
-For every recommended point (a running case and one of its recommended steps, as in step 9):
+For every recommended point (a running case and one of its recommended steps, as in step 5b):
   - default / new: the share of the 10 baseline runs of the case (step 4, no recommendation) whose next
     activity is the recommended one. A recommendation is DEFAULT when all of them take it (in the simulator
     the case does that step anyway), NEW otherwise;
   - real next: whether the recommended activity is the one the real case did next (test_data.csv holds the
     complete test cases);
   - how predictable the next step is in the training log: after the same window of w = 5 activities as the
-    prefix (the window of the transition system, counted as utils/transition_system.py counts it), the share
+    prefix (the window of the transition system, counted as recommender/transition_system.py counts it), the share
     of the most frequent next activity and the share of the recommended one.
 Then, for all, default and new recommendations: how much the method estimates them to change the KPIs, the
 point precision, and the precision and recall over the running cases of Table tab:res:rq1 (same "same
-recommendation" rule as step 9 section 5), restricted to the cases that have a recommendation of that kind.
+recommendation" rule as step 5b section 5), restricted to the cases that have a recommendation of that kind.
 Finally, where the running cases stand when the recommendation is asked: the mean wait before the next event and
 the share of the most frequent next activity after the windows of the running prefixes, against all the events
 of the training log (a case still open at t_split is more likely to be caught where cases wait long), the most
 common last activities of the prefixes and the most common (last activity -> recommended activity) pairs.
 
-Outputs, next to this script:
-    9b_recommendations_vs_default_step.txt   the report
-    9b_recommendations_vs_default_step.csv   one row per (case study, group, KPI)
+Outputs, in outputs/5_evaluation/:
+    default_vs_new.txt   the report
+    default_vs_new.csv   one row per (case study, group, KPI)
 
-Usage (from multi_obj/):
-    python 9b_recommendations_vs_default_step.py
-    python 9b_recommendations_vs_default_step.py --case_studies BAC
+Usage (from the repository root):
+    python pipeline/5_evaluation/5c_default_vs_new.py
+    python pipeline/5_evaluation/5c_default_vs_new.py --case_studies BAC
 """
 
 import argparse
-import importlib.util
 from collections import Counter
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
 
-from utils.transition_system import indexs_for_window, list_to_str, resource_counts_by_window
+from common import config, paths
+from evaluation import agreement  # step 5b: points, simulated flags and the prefix-level precision/recall
+from recommender.transition_system import indexs_for_window, list_to_str, resource_counts_by_window
 
-HERE = Path(__file__).resolve().parent
-OUT_STEM = "9b_recommendations_vs_default_step"
-DEFAULT_CASE_STUDIES = "BAC,BPI12,bpi17_before,bpi17_after"
-WINDOW_SIZE = 5  # window of the transition system (3_run_experiment.py, window_size)
-N_SIM = 10       # baseline runs per case (4_run_recommendation_simulation.py, --n_sim)
+OUT_STEM = "default_vs_new"
+DEFAULT_CASE_STUDIES = ",".join(config.DEFAULT_CASE_STUDIES)
+WINDOW_SIZE = 5  # window of the transition system (3a_recommend.py, window_size)
+N_SIM = 10       # baseline runs per case (4b_simulate.py, --n_sim)
 KPIS = ("outcome", "time", "both")
 
-# step 9: points, simulated flags and the prefix-level precision/recall
-_spec = importlib.util.spec_from_file_location("agreement", HERE / "9_prediction_vs_simulation_agreement.py")
-agreement = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(agreement)
 CASE_ID, ACTIVITY, RESOURCE = agreement.case_id_name, "concept:name", "org:resource"
 START, END = "start:timestamp", "time:timestamp"
 DAY = 86400.0
@@ -70,9 +66,9 @@ def next_activity_after_prefix(trace_csv: Path, n_prefix: pd.Series) -> pd.Serie
     return log.set_index(CASE_ID)[ACTIVITY]
 
 
-def baseline_next_activities(case_dir: Path, n_prefix: pd.Series) -> pd.DataFrame:
+def baseline_next_activities(case_study: str, n_prefix: pd.Series) -> pd.DataFrame:
     """Next activity after the prefix in each of the N_SIM baseline runs: one row per case, one column per run."""
-    folder = case_dir / "prosit_simulation_results" / "baseline"
+    folder = paths.simulation_runs_dir(case_study)
     return pd.concat({k: next_activity_after_prefix(folder / f"sim_{k}.csv", n_prefix) for k in range(1, N_SIM + 1)},
                      axis=1)
 
@@ -126,10 +122,11 @@ def running_case_states(case_dir: Path, p: pd.DataFrame) -> list[str]:
     return lines
 
 
-def describe_points(case_dir: Path, p: pd.DataFrame) -> pd.DataFrame:
+def describe_points(case_study: str, p: pd.DataFrame) -> pd.DataFrame:
     """Adds to the points: share_baseline_next, default, real_next, top_share, rec_share."""
+    case_dir = paths.preprocessing_dir(case_study)
     n_prefix = prefix_lengths(case_dir)
-    base_next = baseline_next_activities(case_dir, n_prefix)
+    base_next = baseline_next_activities(case_study, n_prefix)
     real_next = next_activity_after_prefix(case_dir / "test_data.csv", n_prefix)
     prefix = pd.read_csv(case_dir / "test_log.csv", usecols=[CASE_ID, ACTIVITY], dtype={CASE_ID: str})
     window = prefix.groupby(CASE_ID)[ACTIVITY].apply(lambda s: list_to_str(s.tolist()[-WINDOW_SIZE:]))
@@ -164,11 +161,11 @@ def group_stats(p: pd.DataFrame) -> dict:
     return out
 
 
-def analyse_case_study(base_dir: Path, case_study: str) -> tuple[list[str], list[dict]]:
+def analyse_case_study(case_study: str) -> tuple[list[str], list[dict]]:
     """Report lines and CSV rows of one case study."""
-    case_dir = base_dir / "case_studies" / case_study
-    points, runs = agreement.load_tables(base_dir, case_study, "exhaustive")
-    p = describe_points(case_dir, agreement.build_points(points, runs, 5.0, 5.0).reset_index(drop=True))
+    case_dir = paths.preprocessing_dir(case_study)  # test_log.csv, train_data.csv, test_data.csv
+    points, runs = agreement.load_tables(case_study)
+    p = describe_points(case_study, agreement.build_points(points, runs, 5.0, 5.0).reset_index(drop=True))
 
     never = p["share_baseline_next"] == 0.0
     lines = [f"{'=' * 100}", f"{case_study}: {len(p)} recommended points, {p[CASE_ID].nunique()} running cases", "",
@@ -210,7 +207,6 @@ def analyse_case_study(base_dir: Path, case_study: str) -> tuple[list[str], list
 
 def main():
     parser = argparse.ArgumentParser(description="Recommended steps vs what the running case would do anyway.")
-    parser.add_argument("--base_dir", type=str, default=".", help="Directory containing case_studies/ (default: .)")
     parser.add_argument("--case_studies", type=str, default=DEFAULT_CASE_STUDIES,
                         help=f"Comma-separated case studies (default: {DEFAULT_CASE_STUDIES})")
     args = parser.parse_args()
@@ -218,13 +214,14 @@ def main():
     lines, rows = [], []
     for case_study in [c.strip() for c in args.case_studies.split(",") if c.strip()]:
         print(f"Analysing {case_study}...")
-        cs_lines, cs_rows = analyse_case_study(Path(args.base_dir), case_study)
+        cs_lines, cs_rows = analyse_case_study(case_study)
         lines += cs_lines
         rows += cs_rows
     print("\n".join(lines))
-    (HERE / f"{OUT_STEM}.txt").write_text("\n".join(lines), encoding="utf-8")
-    pd.DataFrame(rows).to_csv(HERE / f"{OUT_STEM}.csv", index=False)
-    print(f"Saved {HERE / (OUT_STEM + '.txt')} and {HERE / (OUT_STEM + '.csv')}")
+    out_dir = paths.ensure_dir(paths.EVALUATION)
+    (out_dir / f"{OUT_STEM}.txt").write_text("\n".join(lines), encoding="utf-8")
+    pd.DataFrame(rows).to_csv(out_dir / f"{OUT_STEM}.csv", index=False)
+    print(f"Saved {out_dir / (OUT_STEM + '.txt')} and {out_dir / (OUT_STEM + '.csv')}")
 
 
 if __name__ == "__main__":

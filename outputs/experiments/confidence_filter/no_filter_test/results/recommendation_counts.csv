@@ -1,0 +1,9 @@
+case_study,variant,test_prefixes,prefixes_with_recommendation,points,rank_1,rank_2,rank_3,rank_4,rank_5
+BAC,with filter,1876,1871,2293,1871,381,41,0,0
+BAC,without filter,1876,1876,2298,1876,381,41,0,0
+BPI12,with filter,623,601,978,601,215,149,13,0
+BPI12,without filter,623,623,1071,623,217,195,32,4
+bpi17_before,with filter,1218,1168,1436,1168,228,34,6,0
+bpi17_before,without filter,1218,1218,1491,1218,230,36,7,0
+bpi17_after,with filter,1840,1799,2345,1799,490,56,0,0
+bpi17_after,without filter,1840,1837,2389,1837,492,60,0,0

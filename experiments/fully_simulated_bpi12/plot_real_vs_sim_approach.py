@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 Compares, for one case, the WHOLE pipeline run on the real log with the whole pipeline run on the
-fully simulated log (1b_generate_simulated_training_set.py), in a 2x2 figure:
+fully simulated log (generate_simulated_training_set.py), in a 2x2 figure:
 
     row 1, --case_study (e.g. BPI12):         Predicted | Simulated
     row 2, --sim_case_study (e.g. BPI12_sim): Predicted | Simulated
@@ -11,14 +11,14 @@ training set build the candidates (transition system and rare-next-activity filt
 the confidence filter and the Pareto front, so the recommended actions can differ between the rows; the
 recommendations are then simulated with that case study's own simulator (the Petri net and the
 parameters discovered from its own log: for BPI12_sim the simulated log_BPI12_sim.xes). The test set is
-the same (1b_ copies the real one), so the same case_id is the same running case in both rows.
+the same (generate_simulated_training_set.py copies the real one), so the same case_id is the same running case in both rows.
 
 Nothing is recomputed here: both rows are read from the evaluation tables
-5_result_computation.py built for each case study (case_studies/<cs>/evaluation_tables/<method>_all_ranks.csv).
-As in 8_plot_case_comparison.py: x = outcome (maximize), y = remaining time in days (minimize), one
+5a_build_evaluation_tables.py built for each case study (outputs/5_evaluation/<cs>/exhaustive_all_ranks.csv).
+As in pipeline/6_figures/6b_plot_case_comparison.py: x = outcome (maximize), y = remaining time in days (minimize), one
 fixed color per rank, the no-recommendation baseline as a black diamond, the time model's predictive
 interval as a vertical bar on the predicted panels and, at the same level, the prediction interval of one
-more simulated run (mean +- t * s * sqrt(1 + 1/n) of the n_sim runs, see 8_plot_case_comparison.py) on the
+more simulated run (mean +- t * s * sqrt(1 + 1/n) of the n_sim runs, see 6b_plot_case_comparison.py) on the
 simulated panels. All four panels share both axes; the y axis starts at 0, the intervals are not clipped
 (a bar without its lower end cap goes on below 0). Since the same rank can be a different action in the two rows,
 each predicted panel also lists the action (activity, resource) of every rank.
@@ -26,16 +26,16 @@ each predicted panel also lists the action (activity, resource) of every rank.
 Without --case_ids, the case is chosen among those with at least one recommended rank that is
 simulated (and the baseline) in BOTH rows -- i.e. at least one point of the Pareto front in each
 row -- preferring the most ranks in the poorer row, then the most visually separated points
-(8c_find_full_data_cases.py's spread score, summed over the two rows). --list_candidates N prints
+(the spread score of figures/case_selection.py, summed over the two rows). --list_candidates N prints
 the best N.
 
-The figures go to pareto_fronts/pareto_fronts_bpi12_vs_bpi12sim/ (see utils/pareto_fronts_paths.py);
+The figures go to outputs/experiments/fully_simulated_bpi12/figures/;
 this script's old figures of the case study there are deleted first (--keep_old to keep them).
 
-Usage:
-    python 8e_plot_real_vs_sim_approach.py
-    python 8e_plot_real_vs_sim_approach.py --case_study BPI12 --sim_case_study BPI12_sim --case_ids 208028,206621
-    python 8e_plot_real_vs_sim_approach.py --list_candidates 10
+Usage (from the repository root):
+    python experiments/fully_simulated_bpi12/plot_real_vs_sim_approach.py
+    python experiments/fully_simulated_bpi12/plot_real_vs_sim_approach.py --case_study BPI12 --sim_case_study BPI12_sim --case_ids 208028,206621
+    python experiments/fully_simulated_bpi12/plot_real_vs_sim_approach.py --list_candidates 10
 """
 
 import argparse
@@ -47,14 +47,14 @@ import numpy as np
 import pandas as pd
 from scipy import stats
 
-from utils.get_features import load_case_study
-from utils.simulation_functions import case_id_name
-from utils.predictive_models_functions import SECONDS_PER_DAY
-from utils.pareto_fronts_paths import BPI12_VS_BPI12SIM_DIR, clear_old_figures
+from preprocessing.get_features import load_case_study
+from common import config, paths
+from common.config import case_id_name
+from figures.case_selection import spread_score
+from predictive_models.predictive_models_functions import SECONDS_PER_DAY
 
-METHODS = ["exhaustive", "nsga2"]
-DEFAULT_METHOD = "exhaustive"
-EVAL_TABLES_SUBDIR = "evaluation_tables"
+METHOD = config.METHOD
+FIGURES_DIR = paths.experiment_dir("fully_simulated_bpi12") / "figures"
 # level of the simulated intervals when the evaluation table has no pred_interval_level column
 DEFAULT_INTERVAL_LEVEL = 0.95
 
@@ -63,7 +63,7 @@ DEFAULT_SIM_CASE_STUDY = "BPI12_sim"
 
 
 def color_for_rank(rank: int):
-    """A fixed color per rank number, the same as 8_plot_case_comparison.py."""
+    """A fixed color per rank number, the same as 6b_plot_case_comparison.py."""
     return plt.get_cmap("tab10")(int(rank - 1) % 10)
 
 
@@ -76,7 +76,7 @@ def _legend_sort_key(label: str):
 
 
 def draw_time_interval(ax, x: float, lower_days: float, upper_days: float, color) -> bool:
-    """Vertical bar with end caps from lower_days to upper_days at outcome x (as 8_plot_case_comparison.py)."""
+    """Vertical bar with end caps from lower_days to upper_days at outcome x (as 6b_plot_case_comparison.py)."""
     if not (np.isfinite(x) and np.isfinite(lower_days) and np.isfinite(upper_days)):
         return False
     ax.plot([x, x], [lower_days, upper_days], color=color, linewidth=1.6, alpha=0.8,
@@ -94,12 +94,12 @@ def interval_columns(rows: pd.DataFrame, prefix: str) -> tuple[np.ndarray, np.nd
             rows[f"{prefix}_upper"].to_numpy(dtype=float) / SECONDS_PER_DAY)
 
 
-def load_case_runs(base_dir: Path, case_study: str, method: str, case_id: str) -> pd.DataFrame:
+def load_case_runs(case_study: str, method: str, case_id: str) -> pd.DataFrame:
     """The single simulation runs of case_id from <method>_runs.csv (rank 0 = baseline), only those in which
-    the recommendation was applied (as 8_plot_case_comparison.py). Empty if the table is missing."""
-    runs_path = base_dir / "case_studies" / case_study / EVAL_TABLES_SUBDIR / f"{method}_runs.csv"
+    the recommendation was applied (as 6b_plot_case_comparison.py). Empty if the table is missing."""
+    runs_path = paths.evaluation_dir(case_study) / f"{method}_runs.csv"
     if not runs_path.exists():
-        print(f"[WARNING] no {runs_path} -- re-run 5_result_computation.py to draw the simulated intervals.")
+        print(f"[WARNING] no {runs_path} -- re-run 5a_build_evaluation_tables.py to draw the simulated intervals.")
         return pd.DataFrame(columns=["rank", "remaining_time"])
     runs = pd.read_csv(runs_path, dtype={case_id_name: str})
     return runs[(runs[case_id_name] == str(case_id)) & runs["applied"].astype(bool)]
@@ -127,17 +127,17 @@ def simulated_intervals(runs: pd.DataFrame, ranks: list, level: float) -> tuple:
     return (np.array([lo for lo, _ in per_rank]), np.array([hi for _, hi in per_rank]), base_lo, base_hi)
 
 
-def load_eval_table(base_dir: Path, case_study: str, method: str) -> pd.DataFrame:
-    table_path = base_dir / "case_studies" / case_study / EVAL_TABLES_SUBDIR / f"{method}_all_ranks.csv"
+def load_eval_table(case_study: str, method: str = METHOD) -> pd.DataFrame:
+    table_path = paths.evaluation_dir(case_study) / f"{method}_all_ranks.csv"
     if not table_path.exists():
-        raise FileNotFoundError(f"No evaluation table at {table_path} -- run 5_result_computation.py "
+        raise FileNotFoundError(f"No evaluation table at {table_path} -- run 5a_build_evaluation_tables.py "
                                 f"--case_studies {case_study} first.")
     return pd.read_csv(table_path, dtype={case_id_name: str})
 
 
 def complete_ranks(table: pd.DataFrame) -> pd.DataFrame:
     """Per case_id: number of recommended ranks whose predicted AND simulated points are both finite
-    (a point of the Pareto front that shows up in both panels), and 8c's spread score of those
+    (a point of the Pareto front that shows up in both panels), and the spread score of those
     simulated points, for the cases whose baseline is finite on both sides."""
     finite = table[["pred_status_with_rec", "pred_remaining_time_with_rec",
                     "sim_status_method_mean", "sim_remaining_time_method_mean"]].notna().all(axis=1)
@@ -154,7 +154,7 @@ def complete_ranks(table: pd.DataFrame) -> pd.DataFrame:
         sim_y = g["sim_remaining_time_method_mean"].to_numpy(dtype=float) / SECONDS_PER_DAY / time_scale
         base_x = float(g["sim_status_baseline_mean"].iloc[0])
         base_y = float(g["sim_remaining_time_baseline_mean"].iloc[0]) / SECONDS_PER_DAY / time_scale
-        spread = float(np.hypot(np.ptp(sim_x), np.ptp(sim_y))) + float(np.mean(np.hypot(sim_x - base_x, sim_y - base_y)))
+        spread = sum(spread_score(sim_x, sim_y, base_x, base_y))
         rows.append({case_id_name: str(cid), "n_ranks": len(g), "spread_score": spread})
     return pd.DataFrame(rows, columns=[case_id_name, "n_ranks", "spread_score"])
 
@@ -178,7 +178,7 @@ def plot_row(axes_row, rows: pd.DataFrame, runs: pd.DataFrame, case_study: str, 
     sim_x = rows["sim_status_method_mean"].to_numpy(dtype=float)
     sim_y = rows["sim_remaining_time_method_mean"].to_numpy(dtype=float) / SECONDS_PER_DAY
 
-    # baseline (no recommendation): the same value on every row of the case (see 5_result_computation.py)
+    # baseline (no recommendation): the same value on every row of the case (see 5a_build_evaluation_tables.py)
     baseline_pred_x = float(rows["pred_status_no_rec"].iloc[0])
     baseline_pred_y = float(rows["pred_remaining_time_no_rec"].iloc[0]) / SECONDS_PER_DAY
     baseline_sim_x = float(rows["sim_status_baseline_mean"].iloc[0])
@@ -228,7 +228,7 @@ def plot_row(axes_row, rows: pd.DataFrame, runs: pd.DataFrame, case_study: str, 
     return levels, sim_levels
 
 
-def plot_real_vs_sim_approach(base_dir: Path, case_study: str, sim_case_study: str, case_id: str,
+def plot_real_vs_sim_approach(case_study: str, sim_case_study: str, case_id: str,
                               method: str, real_table: pd.DataFrame, sim_table: pd.DataFrame,
                               save_dir: Path | None = None) -> Path:
     """Build and save the 2x2 figure (rows: case_study, sim_case_study; columns: predicted, simulated)."""
@@ -246,7 +246,7 @@ def plot_real_vs_sim_approach(base_dir: Path, case_study: str, sim_case_study: s
     interval_levels, sim_interval_levels = set(), set()
     for row_idx, (cs, rows) in enumerate(row_tables):
         row_label = "real log" if row_idx == 0 else "simulated log"
-        runs = load_case_runs(base_dir, cs, method, case_id)
+        runs = load_case_runs(cs, method, case_id)
         pred_levels, sim_levels = plot_row(axes[row_idx], rows, runs, cs, f"{cs} ({row_label})")
         interval_levels |= pred_levels
         sim_interval_levels |= sim_levels
@@ -274,7 +274,7 @@ def plot_real_vs_sim_approach(base_dir: Path, case_study: str, sim_case_study: s
     fig.suptitle(f"{case_study} vs {sim_case_study} pipeline | case {case_id} | prefix length: {prefix_label} | {method}")
     fig.tight_layout(rect=[0, 0.03, 1, 1])
 
-    save_dir = save_dir or BPI12_VS_BPI12SIM_DIR
+    save_dir = save_dir or FIGURES_DIR
     save_dir.mkdir(parents=True, exist_ok=True)
     out_path = save_dir / f"{case_study}_{case_id}_{method}_real_vs_sim_approach.png"
     fig.savefig(out_path, dpi=200, bbox_inches="tight")
@@ -286,26 +286,22 @@ def main():
     parser = argparse.ArgumentParser(
         description="2x2 comparison of the whole pipeline on the real log (top) and on the simulated log "
                     "(bottom): predicted vs simulated, for one case.")
-    parser.add_argument("--base_dir", type=str, default=".",
-                        help="Base directory containing case_studies/ (default: .)")
     parser.add_argument("--case_study", type=str, default=DEFAULT_CASE_STUDY)
     parser.add_argument("--sim_case_study", type=str, default=DEFAULT_SIM_CASE_STUDY)
     parser.add_argument("--case_ids", type=str, default=None,
                         help="Comma-separated cases to plot, one figure each "
                              "(default: the best candidate, see the module docstring).")
-    parser.add_argument("--method", type=str, default=DEFAULT_METHOD, choices=METHODS)
     parser.add_argument("--list_candidates", type=int, default=0,
                         help="Print the best N candidate case_ids (complete ranks in both rows) and exit.")
     parser.add_argument("--save_dir", type=str, default=None,
-                        help="Where to save the figures (default: pareto_fronts/pareto_fronts_bpi12_vs_bpi12sim/)")
+                        help="Where to save the figures (default: outputs/experiments/fully_simulated_bpi12/figures/)")
     parser.add_argument("--keep_old", action="store_true",
                         help="Do not delete this script's old figures of the case study in the save folder first "
                              "(other figures there are never touched)")
     args = parser.parse_args()
 
-    base_dir = Path(args.base_dir)
-    real_table = load_eval_table(base_dir, args.case_study, args.method)
-    sim_table = load_eval_table(base_dir, args.sim_case_study, args.method)
+    real_table = load_eval_table(args.case_study)
+    sim_table = load_eval_table(args.sim_case_study)
     candidates = rank_candidate_cases(real_table, sim_table)
     print(f"{len(candidates)} case_id(s) have at least one recommended rank simulated (and the baseline) "
           f"in both {args.case_study} and {args.sim_case_study}.")
@@ -317,13 +313,13 @@ def main():
 
     case_ids = ([c.strip() for c in args.case_ids.split(",") if c.strip()] if args.case_ids
                 else [candidates[case_id_name].iloc[0]])
-    save_dir = Path(args.save_dir) if args.save_dir else BPI12_VS_BPI12SIM_DIR
+    save_dir = Path(args.save_dir) if args.save_dir else FIGURES_DIR
     if not args.keep_old:
-        clear_old_figures(save_dir, f"{args.case_study}_*_{args.method}_real_vs_sim_approach.png")
+        paths.clear_old_figures(save_dir, f"{args.case_study}_*_{METHOD}_real_vs_sim_approach.png")
     for case_id in case_ids:
         try:
-            out_path = plot_real_vs_sim_approach(base_dir, args.case_study, args.sim_case_study, case_id,
-                                                 args.method, real_table, sim_table, save_dir)
+            out_path = plot_real_vs_sim_approach(args.case_study, args.sim_case_study, case_id,
+                                                 METHOD, real_table, sim_table, save_dir)
             print(f"[OK] saved {out_path}")
         except ValueError as e:
             print(f"[SKIPPED] {e}")

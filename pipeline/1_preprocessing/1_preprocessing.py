@@ -6,7 +6,7 @@ import argparse
 import pandas as pd
 import numpy as np
 import pm4py
-from utils.pre_processing_functions import (
+from preprocessing.pre_processing_functions import (
     prepare_data_and_add_features,
     add_next_act_res,
     preprocessing_activity_frequency,
@@ -17,7 +17,8 @@ from utils.pre_processing_functions import (
 from datetime import datetime
 from pathlib import Path
 
-from utils.train_test_split import train_test_split, compute_split_time
+from preprocessing.train_test_split import train_test_split, compute_split_time
+from common import paths
 
 date_format = "%Y-%m-%d %H:%M:%S.%f"
 case_id_name = "case:concept:name"
@@ -31,7 +32,8 @@ def main():
 
     # Setup argument parser
     parser = argparse.ArgumentParser(description="Process process-mining data for a case study.")
-    parser.add_argument("--case_study", type=str, required=True, help="Name of the case study folder/file")
+    parser.add_argument("--case_study", type=str, required=True,
+                        help="Case study; its log is paths.final_log (0c_estimate_start_times.py, or data/raw for BAC)")
     parser.add_argument("--train_ratio", type=float, default=0.8,
                         help="The split time t_split is the earliest time at which this share of the traces is "
                              "completed (default: 0.8). Traces completed by t_split -> train; traces running at "
@@ -108,8 +110,7 @@ def main():
 # ==========================================
     # [ STEP 6: EXPORT DATA ]
     # ==========================================
-    output_dir = Path(f"./case_studies/{case_study}")
-    output_dir.mkdir(parents=True, exist_ok=True)
+    output_dir = paths.ensure_dir(paths.preprocessing_dir(case_study))
 
     train_data.to_csv(output_dir / f"train_data{output_suffix}.csv", index=False)
     test_data.to_csv(output_dir / f"test_data{output_suffix}.csv", index=False)
@@ -125,7 +126,7 @@ if __name__ == "__main__":
     main()
 
 # Running commands:
-# python 1_data_preprocessing.py --case_study "BPI12"
-# python 1_data_preprocessing.py --case_study "BAC"
-# python 1_data_preprocessing.py --case_study "bpi17_before"
-# python 1_data_preprocessing.py --case_study "bpi17_after"
+# python 1_preprocessing.py --case_study "BPI12"
+# python 1_preprocessing.py --case_study "BAC"
+# python 1_preprocessing.py --case_study "bpi17_before"
+# python 1_preprocessing.py --case_study "bpi17_after"

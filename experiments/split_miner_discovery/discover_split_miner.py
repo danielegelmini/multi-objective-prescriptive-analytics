@@ -1,186 +1,51 @@
 #!/usr/bin/env python3
 """
-petri_net_discovery.py
+discover_split_miner.py
 =======================
 
-Standalone script that automatically discovers a Petri net for every event log
-found under the `case_studies/<dataset>/log_<dataset>.xes` folders (same
-layout used in the original notebook, but using the full XES log instead of
-just the training split), using the Split Miner algorithm. Optuna (Bayesian
-optimization) is used to find the (epsilon, eta) combination that maximizes
-the F-score (harmonic mean of alignment-based fitness and precision).
+Discovers a Petri net with the Split Miner algorithm for every case study, from its final event log
+(paths.final_log: `outputs/0_log_preparation/<dataset>/log_<dataset>.xes`, or `data/raw/BAC/log_BAC.xes`; the
+full log, not just the training split). Optuna (Bayesian optimization) is used to find the (epsilon, eta)
+combination that maximizes the F-score (harmonic mean of alignment-based fitness and precision).
 
-For every log found it saves, in the same case study's `discovery_output/`
-directory (overwriting any previous net with the same name):
+For every case study it saves, in `outputs/experiments/split_miner_discovery/<dataset>/` (overwriting any
+previous net with the same name):
     - petri_net_bestfscore_<dataset>.pnml   -> the discovered Petri net (PNML format)
     - petri_net_bestfscore_<dataset>.jpg    -> a rendered image of the Petri net
 
-and records the net's quality (alignment-based fitness, share of perfectly
-fitting traces, precision, F-score, epsilon/eta, size) as one row of
-`discovery/petri_net_quality.csv` (next to this script), replacing that
-dataset's previous row for the same kind of net (column `net`).
+and records the net's quality (alignment-based fitness, share of perfectly fitting traces, precision, F-score,
+epsilon/eta, size) as one row of `outputs/experiments/split_miner_discovery/petri_net_quality.csv`, replacing
+that dataset's previous row.
 
 Since 2026-10-09 the simulations of step 4 do NOT use this net but the fitness-1 net of
-petri_net_discovery_fitness1.py (petri_net_fitness1_<dataset>.pnml), on which every
+pipeline/0_log_preparation/0b_discover_petri_net.py (petri_net_fitness1_<dataset>.pnml), on which every
 recommendation seen in the log can be applied; this best-F-score net stays available with
-`4_run_recommendation_simulation.py --petri_net bestfscore`.
+`4a_discover_simulator.py --petri_net bestfscore` and `4b_simulate.py --petri_net bestfscore`.
+The two discovery scripts are independent: the helpers they share are in src/log_preparation/discovery.py.
 
-Usage
+Usage (from the repository root; slow: 30 trials with alignments)
 -----
-    python petri_net_discovery.py
-        -> automatically finds and processes every log_<dataset>.xes under
-           <base_dir>/case_studies/<dataset>/
-
-    python petri_net_discovery.py --n-trials 50
-        -> same, but with a custom number of Optuna trials per log
-
-    python petri_net_discovery.py log1.xes log2.xes ...
-        -> (optional) explicitly process only the given XES files instead of
-           auto-discovering them
+    python experiments/split_miner_discovery/discover_split_miner.py
+    python experiments/split_miner_discovery/discover_split_miner.py --case_studies BAC --n-trials 50
+    python experiments/split_miner_discovery/discover_split_miner.py log1.xes log2.xes ...
+        -> (optional) explicitly process only the given XES files (outputs next to each file)
 """
 
 import argparse
-import io
 import os
-import re
 import warnings
 from datetime import datetime
 from pathlib import Path
 
-import matplotlib.pyplot as plt
 import optuna
-import pandas as pd
 import pm4py
-import tqdm
 from pm4py.algo.discovery.split_miner import algorithm as split_miner
 from pm4py.algo.discovery.split_miner.variants import classic as split_miner_classic
-from pm4py.visualization.petri_net import visualizer as pn_visualizer
 
+from common import config, paths
+from log_preparation.discovery import load_event_log, save_petri_net_image, save_quality_row
 
-_original_tqdm_init = tqdm.tqdm.__init__
-
-
-def _silent_tqdm_init(self, *args, **kwargs):
-    kwargs["disable"] = True
-    _original_tqdm_init(self, *args, **kwargs)
-
-
-tqdm.tqdm.__init__ = _silent_tqdm_init
-
-# ---------------------------------------------------------------------------
-# Case study auto-discovery (mirrors the logic used in the original notebook)
-# ---------------------------------------------------------------------------
-
-# Name pattern of the XES file expected inside each case-study folder, e.g.
-# "case_studies/BAC/log_BAC.xes".
-LOG_FILE_NAME_TEMPLATE = "log_{dataset}.xes"
-
-# Summary CSV (one row per discovered net: fitness, precision, ...), kept next to
-# this script whatever the working directory or the logs processed.
-QUALITY_CSV_PATH = Path(__file__).resolve().parent / "petri_net_quality.csv"
-
-# Fallback project path used during development, in case the "case_studies"
-# folder is not found relative to the current working directory.
-FALLBACK_BASE_DIR = Path("C:/Users/Utente/Desktop/tesi magistrale/Code/2-gelmini-multi")
-
-
-def resolve_base_dir() -> Path:
-    """Resolve the project base directory, same logic as the notebook."""
-    base_dir = Path.cwd()
-    if not (base_dir / "case_studies").exists():
-        base_dir = FALLBACK_BASE_DIR.resolve()
-    return base_dir
-
-
-def discover_case_study_logs(base_dir: Path):
-    """Find every `log_<dataset>.xes` under `<base_dir>/case_studies/<dataset>/`.
-
-    Returns a list of (dataset_name, xes_path) tuples, sorted by dataset name.
-    """
-    case_studies_dir = base_dir / "case_studies"
-    if not case_studies_dir.exists():
-        return []
-
-    logs = []
-    for dataset_dir in sorted(case_studies_dir.iterdir()):
-        if not dataset_dir.is_dir():
-            continue
-        xes_path = dataset_dir / LOG_FILE_NAME_TEMPLATE.format(dataset=dataset_dir.name)
-        if xes_path.exists():
-            logs.append((dataset_dir.name, xes_path))
-
-    return logs
-
-
-# ---------------------------------------------------------------------------
-# Event log loading
-# ---------------------------------------------------------------------------
-
-
-def load_event_log(xes_path: str):
-    """Read a PM4Py-compatible XES log and convert it into a PM4Py EventLog object."""
-    return pm4py.read_xes(str(xes_path))
-
-
-# ---------------------------------------------------------------------------
-# Petri net rendering helper
-# ---------------------------------------------------------------------------
-
-
-def _clean_graphviz_body(gviz):
-    """Clean up the graphviz labels/attributes of visible (non-silent) transitions."""
-    new_body = []
-    for line in gviz.body:
-        is_silent = (
-            "fillcolor=black" in line
-            or 'fillcolor="#000000"' in line
-            or 'label=""' in line
-        )
-        is_box = "shape=box" in line or 'shape="box"' in line
-
-        if is_box and not is_silent:
-            match_label = re.search(r'label="(.*?)"', line)
-            if match_label:
-                raw_text = match_label.group(1)
-                clean_text = (
-                    raw_text.replace("\\n", " ").replace("\\l", " ").replace("\\r", " ").strip()
-                )
-                line = re.sub(r'label=".*?"', f'label="{clean_text}"', line)
-
-            line = re.sub(r'width\s*=\s*"?[\d\.]+"?', "", line)
-            line = re.sub(r'height\s*=\s*"?[\d\.]+"?', "", line)
-            line = re.sub(r'fixedsize\s*=\s*"?\w+"?', "", line)
-
-            line = re.sub(r",\s*,", ",", line)
-            line = line.replace("[,", "[").replace(",]", "]")
-
-            override_attrs = (
-                'shape=box, fixedsize=false, fontname="Helvetica", fontsize=13, '
-                'margin="0.15,0.08"'
-            )
-            line = line.replace("shape=box", override_attrs).replace('shape="box"', override_attrs)
-
-        new_body.append(line)
-
-    gviz.body = new_body
-    return gviz
-
-
-def save_petri_net_image(net, initial_marking, final_marking, jpg_path):
-    """Render a Petri net to a JPG image at the given path."""
-    gviz = pn_visualizer.apply(net, initial_marking, final_marking)
-    gviz = _clean_graphviz_body(gviz)
-
-    png_bytes = gviz.pipe(format="png", quiet=True)
-
-    fig, ax = plt.subplots(figsize=(24, 8))
-    img = plt.imread(io.BytesIO(png_bytes))
-    ax.imshow(img)
-    ax.axis("off")
-    plt.tight_layout()
-    plt.savefig(str(jpg_path), format="jpg", dpi=300, bbox_inches="tight")
-    plt.close(fig)
-
+DEFAULT_CASE_STUDIES = ",".join(config.DEFAULT_CASE_STUDIES)
 
 # ---------------------------------------------------------------------------
 # Split Miner discovery + evaluation
@@ -287,34 +152,18 @@ def optimize_hyperparameters(log, n_trials: int, dataset_name: str):
 # ---------------------------------------------------------------------------
 
 
-def save_quality_row(csv_path: Path, row: dict):
-    """Write one net's quality metrics into the summary CSV shared by all case studies and nets.
-
-    The row replaces any previous row for the same dataset and the same kind of net (column
-    "net": "bestfscore" for this script, "fitness1" for petri_net_discovery_fitness1.py; a
-    rediscovered net overwrites its .pnml too), while the other rows are kept, so the file
-    always describes the nets currently saved in each discovery_output/.
-    """
-    csv_path = Path(csv_path)
-    new_row = pd.DataFrame([row])
-    if csv_path.exists():
-        table = pd.read_csv(csv_path)
-        if "net" not in table.columns:
-            table["net"] = "bestfscore"
-        table = table[~((table["dataset"] == row["dataset"]) & (table["net"] == row["net"]))]
-        new_row = pd.concat([table, new_row], ignore_index=True)
-    new_row.sort_values(["dataset", "net"]).to_csv(csv_path, index=False)
-    print(f"  [✓] Quality metrics saved to: {csv_path}")
-
-
 def process_log_file(xes_path: str, n_trials: int, dataset_name: str = None):
     xes_path = Path(xes_path)
-    # For auto-discovered logs, use the parent folder name (e.g. "BAC") so
-    # that files aren't all named "petri_net_bestfscore_log_<dataset>.*". For
-    # explicitly-passed files, fall back to the file stem.
+    # For the case studies, use the case-study name (e.g. "BAC") so that files aren't all named
+    # "petri_net_bestfscore_log_<dataset>.*". For explicitly-passed files, fall back to the file stem
+    # and save the results next to the input file.
     if dataset_name is None:
         dataset_name = xes_path.stem
-    output_dir = xes_path.parent  # save results next to the input file
+        output_dir = xes_path.parent
+        quality_csv = output_dir / "petri_net_quality.csv"
+    else:
+        output_dir = paths.split_miner_dir(dataset_name)
+        quality_csv = paths.petri_net_quality_csv("bestfscore")
 
     print(f"=== Processing '{dataset_name}' ({xes_path}) ===")
     log = load_event_log(str(xes_path))
@@ -324,12 +173,9 @@ def process_log_file(xes_path: str, n_trials: int, dataset_name: str = None):
     print("  [...] Generating final Petri net with the best hyperparameters...")
     net, initial_marking, final_marking = discover_petri_net(log, best_eps, best_eta)
 
-    # Save into "discovery_output" -- the directory 4_run_recommendation_simulation.py
-    # actually loads the Petri net (and its cached simulator params) from.
-    discovery_output_dir = output_dir / "discovery_output"
-    discovery_output_dir.mkdir(parents=True, exist_ok=True)
-    pnml_path = discovery_output_dir / f"petri_net_bestfscore_{dataset_name}.pnml"
-    jpg_path = discovery_output_dir / f"petri_net_bestfscore_{dataset_name}.jpg"
+    paths.ensure_dir(output_dir)
+    pnml_path = output_dir / f"petri_net_bestfscore_{dataset_name}.pnml"
+    jpg_path = output_dir / f"petri_net_bestfscore_{dataset_name}.jpg"
 
     pm4py.write_pnml(net, initial_marking, final_marking, str(pnml_path))
     save_petri_net_image(net, initial_marking, final_marking, jpg_path)
@@ -340,7 +186,7 @@ def process_log_file(xes_path: str, n_trials: int, dataset_name: str = None):
     # The metrics are the best trial's: Split Miner is deterministic, so the final net
     # rediscovered above with the same (epsilon, eta) is that trial's net.
     n_silent = sum(t.label is None for t in net.transitions)
-    save_quality_row(QUALITY_CSV_PATH, {
+    save_quality_row(quality_csv, {
         "dataset": dataset_name,
         "net": "bestfscore",
         "miner": "split_miner",
@@ -356,7 +202,7 @@ def process_log_file(xes_path: str, n_trials: int, dataset_name: str = None):
         "n_silent_transitions": n_silent,
         # pm4py.read_xes returns a DataFrame in pm4py 2.x, an EventLog in older versions
         "n_traces": log["case:concept:name"].nunique() if hasattr(log, "columns") else len(log),
-        "pnml": str(pnml_path),
+        "pnml": str(pnml_path.relative_to(paths.ROOT)) if paths.ROOT in pnml_path.parents else str(pnml_path),
         "discovered_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
     })
     print()
@@ -364,17 +210,16 @@ def process_log_file(xes_path: str, n_trials: int, dataset_name: str = None):
 
 def main():
     parser = argparse.ArgumentParser(
-        description="Discover a Petri net (Split Miner) for each event log, "
-                    "using Optuna to optimize epsilon/eta hyperparameters. "
-                    "By default, every 'log_<dataset>.xes' found under "
-                    "case_studies/<dataset>/ is processed automatically."
+        description="Discover a Petri net (Split Miner) for each case study, "
+                    "using Optuna to optimize epsilon/eta hyperparameters, from its final event log."
     )
     parser.add_argument(
         "logs",
         nargs="*",
-        help="(Optional) explicit XES log file(s) to process instead of "
-             "auto-discovering the case_studies/<dataset>/log_<dataset>.xes files.",
+        help="(Optional) explicit XES log file(s) to process instead of the case studies' final logs.",
     )
+    parser.add_argument("--case_studies", default=DEFAULT_CASE_STUDIES,
+                        help=f"Comma-separated case studies (default: {DEFAULT_CASE_STUDIES}).")
     parser.add_argument(
         "--n-trials",
         type=int,
@@ -391,24 +236,7 @@ def main():
         # Explicit files passed on the command line: (dataset_name=None, path)
         jobs = [(None, Path(p)) for p in args.logs]
     else:
-        # Default behaviour: auto-discover every case study, like the notebook.
-        base_dir = resolve_base_dir()
-        found = discover_case_study_logs(base_dir)
-
-        if not found:
-            print(f"No 'log_<dataset>.xes' files found under "
-                  f"'{base_dir / 'case_studies'}'.")
-            print("Pass explicit XES paths as arguments instead, e.g.:\n"
-                  "    python discover_petri_nets.py path/to/log_dataset.xes")
-            return
-
-        print(f"Found {len(found)} case study log(s) under "
-              f"'{base_dir / 'case_studies'}':")
-        for dataset_name, xes_path in found:
-            print(f"  - {dataset_name}: {xes_path}")
-        print()
-
-        jobs = found
+        jobs = [(cs, paths.final_log(cs)) for cs in (c.strip() for c in args.case_studies.split(",")) if cs]
 
     for dataset_name, xes_path in jobs:
         if not xes_path.exists():

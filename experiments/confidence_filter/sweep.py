@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """
-3_confidence_filter_sweep.py
+sweep.py
 
-Effect of the confidence filter of 3_run_experiment.py (exhaustive method) for
+Effect of the confidence filter of pipeline/3_recommendations/3a_recommend.py for
 several values of its threshold gamma (symmetric: gamma_cls = gamma_reg = gamma).
 
 For every test case it repeats exactly what compute_recommendations_top_k does
@@ -14,12 +14,12 @@ candidates pass the filter, how large the 2-D Pareto front of the survivors is,
 and so how many recommendations the case receives (min(k, front size): the
 p-dispersion selection keeps the whole front when it has k points or fewer).
 
-Writes, in this folder:
-  - 3_confidence_filter_sweep.txt: per case study, one table with a row per
+Writes, in outputs/experiments/confidence_filter/:
+  - sweep.txt: per case study, one table with a row per
     gamma (candidates, share passing the filter, front size, share of the test
     cases with a recommendation at rank 1..k) and one table with the
     distribution of the number of recommendations per case;
-  - 3_confidence_filter_sweep.csv: the same numbers, one row per case study and gamma.
+  - sweep.csv: the same numbers, one row per case study and gamma.
 
 When the recommendation files of step 3 exist for the same k, the number of
 recommendations per case computed here for the gamma they were produced with is
@@ -27,9 +27,9 @@ checked against them (the gamma is not stored in those files: pass it with
 --check_gamma, default 0.5).
 
 Usage:
-    python 3_confidence_filter_sweep.py
-    python 3_confidence_filter_sweep.py --case_studies "BAC,BPI12" --gammas "0,0.5,0.55,0.6" --k 5
-    python 3_confidence_filter_sweep.py --case_studies BAC --max_cases 50     (quick test)
+    python experiments/confidence_filter/sweep.py
+    python experiments/confidence_filter/sweep.py --case_studies "BAC,BPI12" --gammas "0,0.5,0.55,0.6" --k 5
+    python experiments/confidence_filter/sweep.py --case_studies BAC --max_cases 50     (quick test)
 """
 
 import argparse
@@ -43,17 +43,18 @@ import pandas as pd
 import tqdm
 from paretoset import paretoset
 
-from utils.pre_processing_functions import convert_dtypes_bpi12
-from utils.get_features import load_case_study, get_case_study_features
-from utils.setup_cache import get_transition_graph
-from utils.transition_system import resource_counts_by_window
-from utils.recommendation_functions import (
+from common import config, paths
+from predictive_models.prediction import _to_row_df
+from preprocessing.pre_processing_functions import convert_dtypes_bpi12
+from preprocessing.get_features import load_case_study, get_case_study_features
+from recommender.setup_cache import get_transition_graph
+from recommender.transition_system import resource_counts_by_window
+from recommender.recommendation_functions import (
     act_with_res_func,
     next_possible_activities,
     candidate_resources_for_case,
     build_query_instances,
     build_no_recommendation_baseline_instances,
-    _to_row_df,
     _build_valid_pairs,
     _evaluate_candidates,
     _compute_confidence_probabilities,
@@ -63,22 +64,14 @@ from utils.recommendation_functions import (
 
 warnings.filterwarnings("ignore")
 
-HERE = Path(__file__).resolve().parent  # outputs are written here (multi_obj/), next to the script
-CASE_ID_NAME = "case:concept:name"
-DEFAULT_CASE_STUDIES = "BAC,BPI12,bpi17_before,bpi17_after"
+OUT_DIR = paths.experiment_dir("confidence_filter")
+CASE_ID_NAME = config.case_id_name
+DEFAULT_CASE_STUDIES = ",".join(config.DEFAULT_CASE_STUDIES)
 DEFAULT_GAMMAS = "0.5,0.6,0.7,0.9"
 BPI12_CASE_STUDIES = {"BPI12"}
 
-# same forbidden activities as 3_run_experiment.py (_default_forbidden_map)
-FORBIDDEN = {
-    "bpi17_before": ["O_Accepted"],
-    "bpi17_after": ["O_Accepted"],
-    "BPI12_not_reordered": ["O_ACCEPTED"],
-    "BPI12_not_reordered_sim": ["O_ACCEPTED"],
-    "BPI12": ["O_ACCEPTED"],
-    "BPI12_sim": ["O_ACCEPTED"],
-    "BAC": ["Network Adjustment Requested", "Back-Office Adjustment Requested"],
-}
+# same forbidden activities as 3a_recommend.py
+FORBIDDEN = config.FORBIDDEN_ACTIVITIES
 
 
 def front_size(objs: np.ndarray) -> int:
@@ -141,7 +134,7 @@ def sweep_case_study(case_study: str, gammas: list, k: int, window_size: int, ma
         p_out, p_time = np.asarray(p_out), np.asarray(p_time)
         for g in gammas:
             keep_out, keep_time = p_out > g, p_time > g
-            # the same rule as step 3 (utils/recommendation_functions._filter_by_confidence), not a copy of it
+            # the same rule as step 3 (recommender/recommendation_functions._filter_by_confidence), not a copy of it
             keep = _filter_by_confidence(p_out, p_time, g, g)
             n_front = front_size(objs[keep])
             rows.append({"case_id": str(cid), "gamma": g, "n_candidates": len(pairs),
@@ -187,10 +180,9 @@ def summarize(per_case: pd.DataFrame, case_study: str, k: int) -> pd.DataFrame:
 
 def check_against_step3(per_case: pd.DataFrame, case_study: str, k: int, gamma: float) -> str:
     """Compare the number of recommendations per case at `gamma` with the step-3 recommendation files."""
-    rec_dir = Path("case_studies") / case_study / "recommendations"
     counts = None
     for rank in range(1, k + 1):
-        path = rec_dir / f"recommendations_{case_study}_exhaustive_top{rank}of{k}.csv"
+        path = paths.recommendation_file(case_study, rank, k)
         if not path.exists():
             return f"check skipped: {path} not found"
         rec = pd.read_csv(path, dtype=str)
@@ -263,20 +255,20 @@ def main():
     parser.add_argument("--k", type=int, default=5)
     parser.add_argument("--window_size", type=int, default=5)
     parser.add_argument("--min_next_share", type=float, default=0.01,
-                        help="Same as 3_run_experiment.py: rarer next activities of a window are not candidates.")
+                        help="Same as 3a_recommend.py: rarer next activities of a window are not candidates.")
     parser.add_argument("--min_res_share", type=float, default=0.05,
-                        help="Same as 3_run_experiment.py: rarer resources of a (window -> activity) are not candidates.")
+                        help="Same as 3a_recommend.py: rarer resources of a (window -> activity) are not candidates.")
     parser.add_argument("--check_gamma", type=float, default=0.5,
                         help="gamma the step-3 recommendation files were produced with, for the consistency check.")
     parser.add_argument("--max_cases", type=int, default=None, help="Only the first N test cases (quick test).")
-    parser.add_argument("--out_txt", type=str, default=str(HERE / "3_confidence_filter_sweep.txt"))
-    parser.add_argument("--out_csv", type=str, default=str(HERE / "3_confidence_filter_sweep.csv"))
+    parser.add_argument("--out_txt", type=str, default=str(OUT_DIR / "sweep.txt"))
+    parser.add_argument("--out_csv", type=str, default=str(OUT_DIR / "sweep.csv"))
     args = parser.parse_args()
 
     gammas = sorted({float(g) for g in args.gammas.split(",") if g.strip()})
     case_studies = [c.strip() for c in args.case_studies.split(",") if c.strip()]
     lines = ["=" * 100, "CONFIDENCE FILTER SWEEP (exhaustive method, gamma_cls = gamma_reg = gamma)",
-             f"Written by 3_confidence_filter_sweep.py - {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}",
+             f"Written by experiments/confidence_filter/sweep.py - {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}",
              f"k = {args.k} | window size = {args.window_size} | min next-activity share = {args.min_next_share:g} | "
              f"min resource share = {args.min_res_share:g} | "
              f"gammas = {', '.join(f'{g:g}' for g in gammas)}"
@@ -302,6 +294,7 @@ def main():
         lines += format_tables(summary, args.k, check, time.time() - t0)
         summaries.append(summary)
         # written after every case study, so a long run keeps what is already computed
+        paths.ensure_dir(Path(args.out_txt).parent)
         Path(args.out_txt).write_text("\n".join(lines), encoding="utf-8")
         pd.concat(summaries, ignore_index=True).to_csv(args.out_csv, index=False)
 

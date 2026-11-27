@@ -2,6 +2,9 @@ import numpy as np
 import pandas as pd
 from pathlib import Path
 
+from common import paths
+from common.config import end_date_name
+
 def getting_traces_status(dataframe, case_id_name):
     # Flag, for every event, whether it is the first ('start'), the last
     # ('completed') or an intermediate ('active') event of its trace. The order
@@ -41,6 +44,23 @@ def compute_split_time(df, case_id_name, train_ratio=0.8):
     return ends.iloc[n_needed - 1]
 
 
+def load_split_time(case_study) -> pd.Timestamp:
+    """The train/test split time t_split the test prefixes were cut at.
+
+    Not stored by 1_preprocessing.py, but recoverable exactly: t_split is the completion
+    time of one training trace and every training trace completes by t_split, so it is the
+    latest time:timestamp in train_data.csv. Checked against the prefixes it must bound.
+    """
+    case_dir = paths.preprocessing_dir(case_study)
+    train_ends = pd.read_csv(case_dir / "train_data.csv", usecols=[end_date_name])[end_date_name]
+    split_time = pd.to_datetime(train_ends, format="mixed").max()
+    prefix_ends = pd.to_datetime(pd.read_csv(case_dir / "test_log.csv", usecols=[end_date_name])[end_date_name], format="mixed")
+    if prefix_ends.max() > split_time:
+        raise ValueError(f"test_log.csv has events after the split time {split_time} recovered from train_data.csv.")
+    print(f"Split time (continuations are simulated from here): {split_time}")
+    return split_time
+
+
 def train_test_split(df, case_study, t_split, case_id_name, output_suffix=""):
     df = df.sort_values(by=['case:concept:name', 'time:timestamp'])
 
@@ -62,8 +82,7 @@ def train_test_split(df, case_study, t_split, case_id_name, output_suffix=""):
     ids = np.concatenate([train_id, future_id], axis=0)
     test_data = df.loc[~df[case_id_name].isin(ids)].reset_index(drop=True) # Representing running traces at split time
     
-    output_dir = Path(f"./case_studies/{case_study}")
-    output_dir.mkdir(parents=True, exist_ok=True)
+    output_dir = paths.ensure_dir(paths.preprocessing_dir(case_study))
     train_data.to_csv(output_dir / f"train_data{output_suffix}.csv", index=False)
     test_data.to_csv(output_dir / f"test_data{output_suffix}.csv", index=False)
 

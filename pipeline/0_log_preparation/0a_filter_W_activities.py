@@ -3,10 +3,10 @@
 Pre-processing helper: remove every W_ activity (work items) from the case-study logs with fake start
 times, keeping only the A_ (application) and O_ (offer) activities.
 
-What it does (for each case study, under case_studies/<case_study>/)
-----------------------------------------------------------------------
-  * input:  log_<case_study>_no_start.xes             -- never overwritten
-  * output: log_<case_study>_no_start_W_filtered.xes  -- same events minus the W_ ones
+What it does (for each case study)
+----------------------------------
+  * input:  data/raw/<case_study>/log_<case_study>_no_start.xes                          -- never overwritten
+  * output: outputs/0_log_preparation/<case_study>/log_<case_study>_no_start_W_filtered.xes -- same events minus the W_ ones
 
 Only rows are removed: every attribute of the remaining events (start:timestamp included, so a fake
 start may be the completion of a removed W_ event), the event order and the case set are unchanged
@@ -14,8 +14,8 @@ start may be the completion of a removed W_ event), the event order and the case
 
 Usage
 -----
-    python 0_filtering_W_activities.py
-    python 0_filtering_W_activities.py --case_studies BPI12
+    python pipeline/0_log_preparation/0a_filter_W_activities.py
+    python pipeline/0_log_preparation/0a_filter_W_activities.py --case_studies BPI12
 """
 import argparse
 import warnings
@@ -23,6 +23,8 @@ from pathlib import Path
 
 import pandas as pd
 import pm4py
+
+from common import paths
 
 warnings.filterwarnings("ignore")
 
@@ -37,22 +39,20 @@ W_PREFIX = "W_"
 
 def parse_args():
     parser = argparse.ArgumentParser(description="Remove the W_ activities from the case-study logs with fake start times.")
-    parser.add_argument("--base_dir", default=str(Path(__file__).resolve().parent))
     parser.add_argument("--case_studies", default=",".join(DEFAULT_CASE_STUDIES),
                         help="Comma-separated case studies to process.")
     parser.add_argument("--input_suffix", default="_no_start",
-                        help="Input log: case_studies/<cs>/log_<cs><input_suffix>.xes.")
+                        help="Input log: data/raw/<cs>/log_<cs><input_suffix>.xes.")
     parser.add_argument("--output_suffix", default="_no_start_W_filtered",
-                        help="Output log: case_studies/<cs>/log_<cs><output_suffix>.xes. Must differ from the input.")
+                        help="Output log: outputs/0_log_preparation/<cs>/log_<cs><output_suffix>.xes. Must differ from the input.")
     return parser.parse_args()
 
 
-def process_case_study(base_dir: Path, cs: str, args) -> None:
+def process_case_study(cs: str, args) -> None:
     if args.input_suffix == args.output_suffix:
         raise ValueError("--input_suffix and --output_suffix must differ: the input log must never be overwritten")
-    case_dir = base_dir / "case_studies" / cs
-    in_path = case_dir / f"log_{cs}{args.input_suffix}.xes"
-    out_path = case_dir / f"log_{cs}{args.output_suffix}.xes"
+    in_path = paths.raw_dir(cs) / f"log_{cs}{args.input_suffix}.xes"
+    out_path = paths.ensure_dir(paths.log_preparation_dir(cs)) / f"log_{cs}{args.output_suffix}.xes"
     print(f"\n=== {cs}: reading {in_path.name}")
 
     raw = pd.DataFrame(pm4py.read_xes(str(in_path), show_progress_bar=False)).reset_index(drop=True)
@@ -78,9 +78,8 @@ def process_case_study(base_dir: Path, cs: str, args) -> None:
 
 def main():
     args = parse_args()
-    base_dir = Path(args.base_dir)
     for cs in [c.strip() for c in args.case_studies.split(",") if c.strip()]:
-        process_case_study(base_dir, cs, args)
+        process_case_study(cs, args)
 
 
 if __name__ == "__main__":

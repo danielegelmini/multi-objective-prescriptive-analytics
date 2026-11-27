@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 """
-Builds per-case evaluation tables from what 3_run_experiment.py /
-4_run_recommendation_simulation.py have already produced on disk for a case
-study: recommendations_{case_study}_{method}_top{rank}of{k}.csv files under
-case_studies/<case_study>/recommendations/, and their simulated logs under
-case_studies/<case_study>/prosit_simulation_results/<method>/<rank>/ (plus
+Step 5a: builds per-case evaluation tables from what 3a_recommend.py /
+4b_simulate.py have already produced on disk for a case
+study: recommendations_{case_study}_exhaustive_top{rank}of{k}.csv files under
+outputs/3_recommendations/<case_study>/, and their simulated logs under
+outputs/4_simulation/<case_study>/exhaustive/<rank>/ (plus
 the rank-independent baseline/ folder).
 
-For every (method, rank) combination found on disk, builds one table with
+For every rank found on disk, builds one table with
 one row per case_id:
   - case_study, method, rank, k_total
   - case:concept:name, rec_activity, rec_resource
@@ -33,7 +33,7 @@ one row per case_id:
   - pred_remaining_time_{with,no}_rec_{lower,upper} (seconds), pred_interval_level
       (equal-tailed PRED_INTERVAL_LEVEL predictive interval of the time model around
       the two predictions above -- total, recalibrated uncertainty; see
-      predict_time_interval -- drawn by 8_plot_case_comparison.py)
+      predict_time_interval -- drawn by 6b_plot_case_comparison.py)
   - prob_outcome_better, prob_time_better
       (the confidence filter's probabilities of step 3 for the recommended pair:
       P(outcome with the recommendation > without) and P(remaining time with the
@@ -43,7 +43,7 @@ Besides, one table per method with the SINGLE simulation runs the sim_* averages
 made of, <method>_runs.csv: one row per (rank, case, run) -- rank 0 is the baseline --
 with the run's status (0/1), remaining_time (seconds, same reference point) and
 applied (False for a run where the recommendation was unreachable). Used by
-9_prediction_vs_simulation_agreement.py.
+5b_agreement.py.
 
 Remaining time -- reference point and scale. Both the predicted and the
 simulated remaining time are measured from the SAME point, the end of the
@@ -54,18 +54,16 @@ repl_id (the prefix's last event) to match. Every remaining-time column is in
 seconds (the *_sigmoid_mm columns were removed on 2026-10-12 with the sigmoid_mm
 target: the time model now predicts seconds).
 
-Only the method passed with --method is processed (default "exhaustive";
-"nsga2" is parked). Saves both the per-rank tables and, stacked across all
-ranks, one final table for that method, under
-case_studies/<case_study>/evaluation_tables/.
+Saves both the per-rank tables and, stacked across all ranks, one final
+table, under outputs/5_evaluation/<case_study>/.
 
 No delta_CO / delta_RT computation here -- those are trivial to derive from
 these tables later (sim_status_method_mean - sim_status_baseline_mean, etc.)
 and weren't needed for this pass.
 
-Usage:
-    python 5_result_computation.py
-    python 5_result_computation.py --case_studies BPI12 --method exhaustive
+Usage (from the repository root):
+    python pipeline/5_evaluation/5a_build_evaluation_tables.py
+    python pipeline/5_evaluation/5a_build_evaluation_tables.py --case_studies BPI12
 """
 
 import argparse
@@ -76,52 +74,45 @@ import numpy as np
 import pandas as pd
 from tqdm import tqdm
 
-from utils.simulation_functions import (
-    getting_remaining_time,
-    status_encoding,
-    compute_res_and_status,
+from common import config, paths
+from common.config import (
     case_id_name,
     start_date_name,
     end_date_name,
     activity_column_name,
     resource_column_name,
 )
-from utils.pre_processing_functions import convert_dtypes_bpi12, NO_NEXT_TOKEN
-from utils.recommendation_functions import (
-    build_query_instances,
+from evaluation.simulation_results import (
+    getting_remaining_time,
+    status_encoding,
+    compute_res_and_status,
+)
+from preprocessing.pre_processing_functions import convert_dtypes_bpi12, NO_NEXT_TOKEN
+from predictive_models.prediction import (
     align_query_instance_with_model,
     predict_outcome_proba,
     predict_time_interval,
+)
+from recommender.recommendation_functions import (
+    build_query_instances,
     build_no_recommendation_baseline_instances,
     _compute_confidence_probabilities,
 )
-from utils.get_features import load_case_study, get_case_study_features
+from preprocessing.get_features import load_case_study, get_case_study_features
 
 # ---------------------------------------------------------------------------
 # Fixed configuration
 # ---------------------------------------------------------------------------
-CASE_STUDIES = ["BAC", "BPI12_not_reordered", "BPI12_not_reordered_sim", "BPI12", "BPI12_sim", "bpi17_after", "bpi17_before"]
-METHODS = ["exhaustive", "nsga2"]
-DEFAULT_METHOD = "exhaustive"
-BASELINE_FOLDER_NAME = "baseline"
-SIM_SUBDIR = "prosit_simulation_results"
-OUTPUT_SUBDIR = "evaluation_tables"
+CASE_STUDIES = config.ALL_CASE_STUDIES
+METHOD = config.METHOD
 # level of the time model's predictive interval saved next to each predicted remaining time
 PRED_INTERVAL_LEVEL = 0.95
 
-# Activity marking a *positive* case outcome. Not needed for BAC, whose
-# outcome logic (forbidden-activity set) is already hardcoded inside
-# utils.simulation_functions.status_encoding.
-ENCODED_ACTIVITY_BY_CASE_STUDY = {
-    "BPI12_not_reordered": "O_ACCEPTED",
-    "BPI12_not_reordered_sim": "O_ACCEPTED",
-    "BPI12": "O_ACCEPTED",
-    "BPI12_sim": "O_ACCEPTED",
-    "bpi17_after": "O_Accepted",
-    "bpi17_before": "O_Accepted",
-}
+# Activity marking a *positive* case outcome (common/config.py). Not needed for BAC, whose
+# outcome logic (forbidden-activity set) is inside evaluation.simulation_results.status_encoding.
+ENCODED_ACTIVITY_BY_CASE_STUDY = config.OUTCOME_ACTIVITY
 
-BPI12_DTYPE_CASE_STUDIES = {"BPI12_not_reordered", "BPI12_not_reordered_sim", "BPI12", "BPI12_sim"}
+BPI12_DTYPE_CASE_STUDIES = config.BPI12_DTYPES_CASE_STUDIES
 
 _SIM_FILE_RE = re.compile(r"^sim_(\d+)\.csv$")
 _UNREACHABLE_FILE_RE = re.compile(r"^sim_(\d+)_unreachable_recommendations\.csv$")
@@ -202,7 +193,7 @@ def compute_sim_averages(
     """Per-case simulation aggregates over every sim_<i>.csv found in sim_folder, and the single runs.
 
     Args:
-        sim_folder: directory containing sim_<i>.csv (a <method>/<rank>/ folder, or the baseline/ folder).
+        sim_folder: directory containing sim_<i>.csv (an exhaustive/<rank>/ folder, or the baseline/ folder).
         case_study: name of the case study.
         encoded_activity: activity name marking a positive case outcome.
         repl_id_map: case_id (str) -> prefix cut-point, from build_repl_id_map.
@@ -321,9 +312,9 @@ def confidence_probabilities_by_case(
 # ---------------------------------------------------------------------------
 # Per-case-study pipeline
 # ---------------------------------------------------------------------------
-def find_rank_recommendation_files(case_dir: Path, case_study: str, method: str) -> dict[int, tuple[int, Path]]:
-    """rank -> (k_total, path) for every recommendations_{case_study}_{method}_top{rank}of{k}.csv found under case_dir/recommendations/."""
-    rec_dir = case_dir / "recommendations"
+def find_rank_recommendation_files(case_study: str, method: str) -> dict[int, tuple[int, Path]]:
+    """rank -> (k_total, path) for every recommendations_{case_study}_{method}_top{rank}of{k}.csv found under outputs/3_recommendations/<case_study>/."""
+    rec_dir = paths.recommendations_dir(case_study)
     if not rec_dir.exists():
         return {}
     pattern = re.compile(_RANK_FILE_RE_TEMPLATE.format(case_study=re.escape(case_study), method=re.escape(method)))
@@ -335,12 +326,10 @@ def find_rank_recommendation_files(case_dir: Path, case_study: str, method: str)
     return dict(sorted(found.items()))
 
 
-def compute_case_study_tables(base_dir: Path, case_study: str, output_subdir: str,
-                              methods: list[str] | None = None) -> None:
-    """Build and save the per-rank and stacked evaluation tables for one case study,
-    for each method in `methods` (default: every method in METHODS)."""
-    methods = methods or METHODS
-    case_dir = base_dir / "case_studies" / case_study
+def compute_case_study_tables(case_study: str, output_subdir: str = "") -> None:
+    """Build and save the per-rank and stacked evaluation tables for one case study, under
+    outputs/5_evaluation/<case_study>/ (/<output_subdir> when given)."""
+    methods = [METHOD]
     encoded_activity = ENCODED_ACTIVITY_BY_CASE_STUDY.get(case_study)
 
     print(f"  Loading data and models for {case_study}...")
@@ -370,7 +359,7 @@ def compute_case_study_tables(base_dir: Path, case_study: str, output_subdir: st
     # Case-study-level constants (rank/method independent) -- computed once.
     # -------------------------------------------------------------------
     print("  Computing baseline simulation averages (rank/method independent)...")
-    baseline_folder = case_dir / SIM_SUBDIR / BASELINE_FOLDER_NAME
+    baseline_folder = paths.simulation_runs_dir(case_study)
     baseline_rt, baseline_status, _baseline_applied, baseline_runs = compute_sim_averages(
         baseline_folder, case_study, encoded_activity, repl_id_map, all_case_ids,
     )
@@ -401,9 +390,9 @@ def compute_case_study_tables(base_dir: Path, case_study: str, output_subdir: st
     # -------------------------------------------------------------------
     # Per-(method, rank) tables.
     # -------------------------------------------------------------------
-    out_dir = case_dir / output_subdir
+    out_dir = paths.evaluation_dir(case_study) / output_subdir if output_subdir else paths.evaluation_dir(case_study)
     for method in methods:
-        rank_files = find_rank_recommendation_files(case_dir, case_study, method)
+        rank_files = find_rank_recommendation_files(case_study, method)
         if not rank_files:
             print(f"  [SKIPPED] {case_study}/{method}: no recommendations_{case_study}_{method}_top*of*.csv found.")
             continue
@@ -412,12 +401,12 @@ def compute_case_study_tables(base_dir: Path, case_study: str, output_subdir: st
         # probabilities can be computed once per case for all its ranks (they share the baseline).
         rank_recs = {}
         for rank, (k_total, rec_path) in rank_files.items():
-            sim_folder = case_dir / SIM_SUBDIR / method / str(rank)
+            sim_folder = paths.simulation_runs_dir(case_study, rank)
             if not sim_folder.exists() or _detect_n_sim(sim_folder) == 0:
                 print(f"    [SKIPPED] {case_study}/{method} rank {rank}/{k_total}: no simulations at {sim_folder}.")
                 continue
 
-            # Next_activity/Next_resource read as str, as 4_run_recommendation_simulation.py does: with missing
+            # Next_activity/Next_resource read as str, as 4b_simulate.py does: with missing
             # values (cases with no recommendation at this rank) and numeric-looking resource ids (BPI12's),
             # pandas would infer float64 and "10972" would become "10972.0", a resource the models never saw --
             # every recommendation of a case would then be predicted as the same unknown resource.
@@ -448,7 +437,7 @@ def compute_case_study_tables(base_dir: Path, case_study: str, output_subdir: st
         rank_tables = []
         run_tables = [baseline_runs.assign(rank=0)] if not baseline_runs.empty else []
         for rank, (k_total, rec_df) in rank_recs.items():
-            sim_folder = case_dir / SIM_SUBDIR / method / str(rank)
+            sim_folder = paths.simulation_runs_dir(case_study, rank)
             print(f"    Processing {case_study}/{method} rank {rank}/{k_total}...")
             case_ids_rank = rec_df[case_id_name_local].tolist()
             method_rt, method_status, method_applied, method_runs = compute_sim_averages(
@@ -539,23 +528,19 @@ def main():
     parser = argparse.ArgumentParser(
         description="Build per-case evaluation tables from existing recommendation/simulation files."
     )
-    parser.add_argument("--base_dir", type=str, default=".",
-                         help="Base directory containing case_studies/ (default: .)")
     parser.add_argument("--case_studies", type=str, default=",".join(CASE_STUDIES),
                          help=f"Comma-separated case studies to process (default: {','.join(CASE_STUDIES)})")
-    parser.add_argument("--method", type=str, default=DEFAULT_METHOD, choices=METHODS,
-                         help=f"Search method to build tables for (default: {DEFAULT_METHOD}; nsga2 is parked)")
-    parser.add_argument("--output_subdir", type=str, default=OUTPUT_SUBDIR,
-                         help=f"Subfolder under each case study to save tables into (default: {OUTPUT_SUBDIR})")
+    parser.add_argument("--output_subdir", type=str, default="",
+                         help="Optional subfolder of outputs/5_evaluation/<case_study>/ to save the tables into "
+                              "(default: none, the tables the later steps read)")
     args = parser.parse_args()
 
-    base_dir = Path(args.base_dir)
     case_studies = [c.strip() for c in args.case_studies.split(",") if c.strip()]
 
     for case_study in case_studies:
         print(f"Processing {case_study}...")
         try:
-            compute_case_study_tables(base_dir, case_study, args.output_subdir, methods=[args.method])
+            compute_case_study_tables(case_study, args.output_subdir)
         except (FileNotFoundError, ValueError) as e:
             print(f"  [SKIPPED] {case_study}: {e}")
 

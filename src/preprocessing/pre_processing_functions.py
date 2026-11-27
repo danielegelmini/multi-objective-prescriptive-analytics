@@ -12,6 +12,8 @@ import pickle
 from datetime import datetime
 import pm4py
 
+from common import paths
+
 
 # Placeholder written in NEXT_ACTIVITY / NEXT_RESOURCE to mean "no next step given".
 # It is a string on purpose (both columns are categorical and one-hot encoded) and it
@@ -68,7 +70,7 @@ def linear_combination(df, lambda_weight):
 def data_pre_processing(case_study, case_id_position, start_date_position, date_format, end_date_position, case_id_name,
                         start_date_name, end_date_name, activity_column_name, resource_column_name, output_suffix=""):
     print("Loading data...")
-    log = pm4py.read_xes(f'case_studies/{case_study}/log_{case_study}.xes')
+    log = pm4py.read_xes(str(paths.final_log(case_study)))
     data = pm4py.convert_to_dataframe(log)
 
     ordered_cols = ["case:concept:name", "concept:name", "org:resource", "start:timestamp", "time:timestamp"]
@@ -106,8 +108,7 @@ def data_pre_processing(case_study, case_id_position, start_date_position, date_
 
     df = df.rename(columns={"time_timestamp": "time:timestamp", "start_timestamp": "start:timestamp", "leadtime":"total_time"})
     del df['time_from_midnight']
-    output_dir = Path(f"./case_studies/{case_study}")
-    output_dir.mkdir(parents=True, exist_ok=True)
+    output_dir = paths.ensure_dir(paths.preprocessing_dir(case_study))
 
     df.to_csv(output_dir / f"preprocessed_data{output_suffix}.csv", index=False)
 

@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """
-3_sumup_recommendations.py
+3b_summarise_recommendations.py
 
-Summary of the recommendations produced by 3_run_experiment.py, to read before
-launching the simulations (4_run_recommendation_simulation.py): for every case
+Summary of the recommendations produced by 3a_recommend.py, to read before
+launching the simulations (4b_simulate.py): for every case
 study and every rank 1..k, how many test cases actually received a
 recommendation (activity AND resource) and which activities are recommended most.
 
@@ -13,28 +13,28 @@ fewer than k points. The simulations of a rank only cover the cases that have a
 recommendation at that rank, so this tells in advance how many cases each rank
 of step 5 will be computed on.
 
-Writes 3_recommendations_summary.csv (one row per case study, method and rank).
+Writes outputs/3_recommendations/recommendations_summary.csv (one row per case study and rank).
 
 Usage:
-    python 3_sumup_recommendations.py
-    python 3_sumup_recommendations.py --case_studies "BAC,bpi17_before" --method exhaustive --k 5
+    python pipeline/3_recommendations/3b_summarise_recommendations.py
+    python pipeline/3_recommendations/3b_summarise_recommendations.py --case_studies "BAC,bpi17_before" --k 5
 """
 
 import argparse
-from pathlib import Path
 
 import pandas as pd
 
-CASE_ID_NAME = "case:concept:name"
-DEFAULT_CASE_STUDIES = "BAC,BPI12,bpi17_before,bpi17_after"
+from common import config, paths
+
+CASE_ID_NAME = config.case_id_name
+DEFAULT_CASE_STUDIES = ",".join(config.DEFAULT_CASE_STUDIES)
 
 
-def summarize(base_dir: Path, case_study: str, method: str, k: int, n_top: int) -> list:
-    case_dir = base_dir / "case_studies" / case_study
-    n_test = pd.read_csv(case_dir / "test_log.csv", usecols=[CASE_ID_NAME])[CASE_ID_NAME].nunique()
+def summarize(case_study: str, k: int, n_top: int) -> list:
+    n_test = pd.read_csv(paths.preprocessing_dir(case_study) / "test_log.csv", usecols=[CASE_ID_NAME])[CASE_ID_NAME].nunique()
     rows, n_recs_per_case = [], None
     for rank in range(1, k + 1):
-        path = case_dir / "recommendations" / f"recommendations_{case_study}_{method}_top{rank}of{k}.csv"
+        path = paths.recommendation_file(case_study, rank, k)
         if not path.exists():
             print(f"  [missing] {path}")
             continue
@@ -45,7 +45,7 @@ def summarize(base_dir: Path, case_study: str, method: str, k: int, n_top: int) 
         top = rec.loc[has_rec, "Next_activity"].value_counts(normalize=True).head(n_top)
         rows.append({
             "case_study": case_study,
-            "method": method,
+            "method": config.METHOD,
             "rank": rank,
             "test_cases": n_test,
             "with_recommendation": int(per_case.sum()),
@@ -60,19 +60,17 @@ def summarize(base_dir: Path, case_study: str, method: str, k: int, n_top: int) 
 
 def main():
     parser = argparse.ArgumentParser(description="How many test cases have a recommendation at each rank, before simulating.")
-    parser.add_argument("--base_dir", type=str, default=".")
     parser.add_argument("--case_studies", type=str, default=DEFAULT_CASE_STUDIES,
                         help=f"Comma-separated case studies (default: {DEFAULT_CASE_STUDIES}).")
-    parser.add_argument("--method", type=str, default="exhaustive")
     parser.add_argument("--k", type=int, default=5)
     parser.add_argument("--n_top", type=int, default=3, help="Most recommended activities listed per rank.")
-    parser.add_argument("--out_csv", type=str, default="3_recommendations_summary.csv")
+    parser.add_argument("--out_csv", type=str, default=str(paths.RECOMMENDATIONS / "recommendations_summary.csv"))
     args = parser.parse_args()
 
     rows = []
     for cs in [c.strip() for c in args.case_studies.split(",") if c.strip()]:
         print(f"\n=== {cs} ===")
-        rows += summarize(Path(args.base_dir), cs, args.method, args.k, args.n_top)
+        rows += summarize(cs, args.k, args.n_top)
     if not rows:
         print("No recommendation files found.")
         return

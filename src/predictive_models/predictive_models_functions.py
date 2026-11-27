@@ -18,7 +18,8 @@ from optuna.integration import CatBoostPruningCallback
 from scipy.optimize import minimize_scalar
 from scipy.stats import norm
 
-from utils.train_test_split import extract_internal_running_validation
+from common import paths
+from preprocessing.train_test_split import extract_internal_running_validation
 
 DEFAULT_VIRTUAL_ENSEMBLES_COUNT = 50
 DEFAULT_CALIB_BINS = 15
@@ -484,7 +485,7 @@ class UncertaintyRegressor:
         which the monotone log1p does not change.
 
         Used by the confidence-as-KPI filter (see
-        utils/recommendation_functions.py) to compare a baseline row and a
+        recommender/recommendation_functions.py) to compare a baseline row and a
         candidate row member-by-member: since both come from this same
         fitted model, comparing them on shared member indices captures their
         correlation for free, with no independence assumption and no normal
@@ -524,7 +525,7 @@ class UncertaintyRegressor:
         separately (not aggregated) -- the column predict_members() drops.
 
         A comparison built only from predict_members()'s M means (as
-        _paired_gaussian_prob_greater() in utils/recommendation_functions.py
+        _paired_gaussian_prob_greater() in recommender/recommendation_functions.py
         does) captures only the EPISTEMIC part of the uncertainty (how much
         the members disagree with each other). Adding the mean of this
         method's output to that comparison's variance terms recovers the
@@ -765,7 +766,7 @@ class UncertaintyClassifier:
         the Bernoulli-appropriate counterpart of
         UncertaintyRegressor.predict_members() for the paired
         baseline-vs-candidate comparison in
-        utils/recommendation_functions.py._compute_confidence_probabilities().
+        recommender/recommendation_functions.py._compute_confidence_probabilities().
 
         That comparison models a baseline/candidate pair as two correlated
         Gaussians and reads off P(candidate > baseline) from their
@@ -912,7 +913,7 @@ def train_ml_model(train_data, test_data, case_id_name, columns_to_remove,
         params (dict, optional): A dictionary of configuration parameters including 'optuna_trials', 'early_stopping_rounds', and 'search_spaces'. Defaults to None.
             Optional keys: 'time_target_transform' (one of TIME_TARGET_TRANSFORMS, default "none"), 'targets' (subset of
             ["label", TIME_TARGET] to train, default both), 'output_dir' (where the models are saved,
-            default case_studies/<case_study>/model).
+            default outputs/2_predictive_models/<case_study>/).
 
     Returns:
         dict: {"label": {...}, TIME_TARGET: {...}}, one entry per target with
@@ -937,7 +938,7 @@ def train_ml_model(train_data, test_data, case_id_name, columns_to_remove,
     if time_transform not in TIME_TARGET_TRANSFORMS:
         raise ValueError(f"time_target_transform must be one of {TIME_TARGET_TRANSFORMS}, got {time_transform!r}")
     targets = params.get("targets", ["label", TIME_TARGET])
-    output_dir = Path(params.get("output_dir", f"./case_studies/{case_study}/model"))
+    output_dir = Path(params.get("output_dir", paths.model_dir(case_study)))
     output_dir.mkdir(parents=True, exist_ok=True)
 
     all_search_spaces = params.get("search_spaces", {})

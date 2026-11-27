@@ -1,17 +1,18 @@
 #!/usr/bin/env python3
 """
-petri_net_discovery_fitness1.py
-===============================
+0b_discover_petri_net.py
+========================
 
 For every case study, builds a Petri net that replays its WHOLE event log with fitness 1, and is
-the net the simulations of 4_run_recommendation_simulation.py use (since 2026-10-09).
+the net the simulations of step 4 use (since 2026-10-09).
 
 The net is the directly-follows graph (DFG) of the full log without W_ activities
-`case_studies/<dataset>/log_<dataset>_no_start_W_filtered.xes` (written by 0_filtering_W_activities.py;
-it is the net the start-time estimation uses to build the final log_<dataset>.xes; only the order of
-the completions matters, so its fake start times are irrelevant), without the cases with fewer than four events
-(removed by the preprocessing as well; only BAC has them, 2026-11-09), converted with pm4py's "activity defines place" variant: one place per activity ("the last activity
-executed was X"), one visible transition per observed step X -> Y, plus the start and end activities.
+`outputs/0_log_preparation/<dataset>/log_<dataset>_no_start_W_filtered.xes` (written by 0a_filter_W_activities.py;
+it is the net the start-time estimation 0c_estimate_start_times.py uses to build the final log_<dataset>.xes; only
+the order of the completions matters, so its fake start times are irrelevant; BAC, with real start times, uses its
+original log), without the cases with fewer than four events (removed by the preprocessing as well; only BAC has
+them, 2026-11-09), converted with pm4py's "activity defines place" variant: one place per activity ("the last
+activity executed was X"), one visible transition per observed step X -> Y, plus the start and end activities.
 So:
   - every trace of the log is replayable (fitness 1), whatever its loops or rare steps;
   - unlike a flower model it only allows the steps X -> Y actually observed, so it keeps a reasonable
@@ -20,46 +21,36 @@ So:
     prefix ending with X, only next activities Y observed after a window ending with X in the training
     log, hence steps X -> Y that are in the DFG of the full log.
 
-For every case study it saves, in `case_studies/<dataset>/discovery_output/`:
+For every case study it saves, in `outputs/0_log_preparation/<dataset>/`:
     - petri_net_fitness1_<dataset>.pnml   -> the Petri net (PNML format)
     - petri_net_fitness1_<dataset>.jpg    -> a rendered image of it (needs Graphviz)
-and records its quality as one row (net = "fitness1") of `discovery/petri_net_quality.csv`, next to the
-rows of the best-F-score Split Miner nets of petri_net_discovery.py (net = "bestfscore").
+and records its quality as one row (net = "fitness1") of `outputs/0_log_preparation/petri_net_quality.csv`.
 
 Fitness and precision are computed with TOKEN-BASED replay: alignment-based precision runs out of memory
-on these loop-rich nets (> 10 GB on BPI12). The best-F-score nets were measured with alignments, so the
-two kinds of row are not exactly comparable (column `metric`).
+on these loop-rich nets (> 10 GB on BPI12). The best-F-score Split Miner nets
+(experiments/split_miner_discovery/) were measured with alignments, so the two are not exactly comparable
+(column `metric`).
 
-Usage (from multi_obj/)
+Usage (from the repository root)
 -----
-    python discovery/petri_net_discovery_fitness1.py
-    python discovery/petri_net_discovery_fitness1.py --case_studies "BAC,BPI12"
+    python pipeline/0_log_preparation/0b_discover_petri_net.py
+    python pipeline/0_log_preparation/0b_discover_petri_net.py --case_studies "BAC,BPI12"
 """
 
 import argparse
-import importlib.util
 import os
-import shutil
-import sys
 import time
 import warnings
 from datetime import datetime
-from pathlib import Path
 
 import pm4py
 from pm4py.objects.conversion.dfg import converter as dfg_converter
 
-HERE = Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE.parent))  # multi_obj/, for utils
-from utils.pre_processing_functions import remove_short_cases  # noqa: E402
+from common import config, paths
+from log_preparation.discovery import ensure_graphviz_on_path, load_event_log, save_petri_net_image, save_quality_row
+from preprocessing.pre_processing_functions import remove_short_cases
 
-DEFAULT_CASE_STUDIES = "BAC,BPI12,bpi17_before,bpi17_after"
-LOG_FILE_NAME_TEMPLATE = "log_{dataset}_no_start_W_filtered.xes"
-
-# shared helpers (log discovery, image rendering, quality CSV) from the Split Miner discovery script
-_spec = importlib.util.spec_from_file_location("petri_net_discovery", HERE / "petri_net_discovery.py")
-pnd = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(pnd)
+DEFAULT_CASE_STUDIES = ",".join(config.DEFAULT_CASE_STUDIES)
 
 
 def build_fitness1_net(log):
@@ -72,41 +63,28 @@ def build_fitness1_net(log):
     return net, im, fm, len(dfg)
 
 
-def _ensure_graphviz_on_path():
-    """Graphviz's `dot` ships with the conda environment (Library/bin on Windows) but is not always on PATH;
-    the `dot.BAT` wrapper in Scripts/ that shutil.which may find cannot be run by the graphviz package."""
-    candidate = Path(sys.prefix) / "Library" / "bin"
-    if (candidate / "dot.exe").exists():
-        os.environ["PATH"] = str(candidate) + os.pathsep + os.environ.get("PATH", "")
-    elif shutil.which("dot") is None:
-        print("  [!] Graphviz 'dot' not found: the .jpg images will not be saved (the .pnml nets are)")
-
-
-def process_case_study(base_dir: Path, case_study: str):
-    xes_path = base_dir / "case_studies" / case_study / LOG_FILE_NAME_TEMPLATE.format(dataset=case_study)
+def process_case_study(case_study: str):
+    # the log without W_ activities; a case study without one (BAC, real start times; BPI12_sim, simulated from a
+    # net discovered without W_ activities) uses its final log
+    xes_path = paths.discovery_log(case_study)
     if not xes_path.exists():
-        # a simulated case study (1b_generate_simulated_training_set.py, e.g. BPI12_sim) has only its simulated
-        # log_<dataset>.xes, already without W_ activities (it is simulated from a net discovered without them)
-        fallback = base_dir / "case_studies" / case_study / f"log_{case_study}.xes"
-        if not fallback.exists():
-            print(f"[!] {case_study}: no log at {xes_path} nor {fallback}, skipped")
-            return
-        print(f"[i] {case_study}: no {xes_path.name}, using {fallback.name}")
-        xes_path = fallback
+        print(f"[!] {case_study}: no log at {xes_path}, skipped")
+        return
+    if xes_path != paths.w_filtered_log(case_study):
+        print(f"[i] {case_study}: no {paths.w_filtered_log(case_study).name}, using {xes_path.name}")
     t0 = time.time()
     print(f"=== {case_study} ({xes_path}) ===")
     # without the cases removed by the preprocessing (fewer than MIN_CASE_EVENTS events; only BAC has them)
-    log = remove_short_cases(pnd.load_event_log(str(xes_path)))
+    log = remove_short_cases(load_event_log(str(xes_path)))
     net, im, fm, n_edges = build_fitness1_net(log)
 
-    out_dir = xes_path.parent / "discovery_output"
-    out_dir.mkdir(parents=True, exist_ok=True)
-    pnml_path = out_dir / f"petri_net_fitness1_{case_study}.pnml"
-    jpg_path = out_dir / f"petri_net_fitness1_{case_study}.jpg"
+    pnml_path = paths.petri_net(case_study, "fitness1")
+    jpg_path = pnml_path.with_suffix(".jpg")
+    paths.ensure_dir(pnml_path.parent)
     pm4py.write_pnml(net, im, fm, str(pnml_path))
     print(f"  [ok] Saved: {pnml_path}")
     try:
-        pnd.save_petri_net_image(net, im, fm, jpg_path)
+        save_petri_net_image(net, im, fm, jpg_path)
         print(f"  [ok] Saved: {jpg_path}")
     except Exception as exc:  # the image is only for reading; the .pnml is what the simulator uses
         print(f"  [!] Image not saved ({type(exc).__name__}: {exc})")
@@ -121,7 +99,7 @@ def process_case_study(base_dir: Path, case_study: str):
         print("  [!] WARNING: fitness below 1 -- some recommendations may not be applicable in the simulation")
 
     n_silent = sum(t.label is None for t in net.transitions)
-    pnd.save_quality_row(pnd.QUALITY_CSV_PATH, {
+    save_quality_row(paths.petri_net_quality_csv("fitness1"), {
         "dataset": case_study,
         "net": "fitness1",
         "miner": "dfg_activity_defines_place",
@@ -137,7 +115,7 @@ def process_case_study(base_dir: Path, case_study: str):
         "n_silent_transitions": n_silent,
         "n_dfg_edges": n_edges,
         "n_traces": log["case:concept:name"].nunique() if hasattr(log, "columns") else len(log),
-        "pnml": str(pnml_path),
+        "pnml": str(pnml_path.relative_to(paths.ROOT)) if paths.ROOT in pnml_path.parents else str(pnml_path),
         "discovered_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
     })
     print()
@@ -152,10 +130,9 @@ def main():
 
     warnings.filterwarnings("ignore")
     os.environ.pop("GV_FILE_PATH", None)
-    _ensure_graphviz_on_path()
-    base_dir = pnd.resolve_base_dir()
+    ensure_graphviz_on_path()
     for cs in [c.strip() for c in args.case_studies.split(",") if c.strip()]:
-        process_case_study(base_dir, cs)
+        process_case_study(cs)
     print("Done.")
 
 

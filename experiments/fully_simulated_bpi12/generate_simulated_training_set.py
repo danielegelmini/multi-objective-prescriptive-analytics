@@ -13,14 +13,16 @@ model, execution/waiting/arrival time distributions, trace-attribute marginals).
 No historical prefix is replayed -- every trace starts from the Petri net's
 initial marking and is simulated to completion.
 
-The models can then be retrained on this synthetic training set (script 2) and
+The models can then be retrained on this synthetic training set (step 2) and
 evaluated against the *real* test set, so any gap between "trained on real data"
 and "trained on simulated data" is attributable to the simulator.
 
-What it produces (under case_studies/<target_case_study>/)
---------------------------------------------------------
+What it produces (the target is a case study of the pipeline, like the real ones)
+--------------------------------------------------------------------------------
+under outputs/0_log_preparation/<target_case_study>/:
   * log_<target_case_study>.xes        -- the raw simulated event log
   * simulated_event_log.csv            -- same, flat CSV, for quick inspection
+under outputs/1_preprocessing/<target_case_study>/:
   * preprocessed_data.csv              -- after the standard feature pipeline
   * train_data.csv                     -- 100% of the simulated traces (this is
                                           the whole point: no train/test split is
@@ -32,18 +34,17 @@ What it produces (under case_studies/<target_case_study>/)
                                           no sigmoid_mm to recompute)
                                           (--no-reuse_source_test to skip)
 
-It does NOT create the case-study folder skeleton (discovery_output/, model/,
-recommendations/, ...) or touch scripts 1-8's per-case-study configuration
-(get_features, data_labelling). The folder and the Petri
-net / params cache under discovery_output/ are expected to be in place already
--- copy them from the source case study.
+It simulates with the SOURCE case study's simulator (its fitness-1 Petri net and the simulation parameters
+discovered from its log, cached under outputs/4_simulation/<source>/simulator/ -- with --max_depth_tree N > 0 in a
+separate cache, simulator_params_<source>_<net>_depth<N>.json). It does not touch the per-case-study configuration
+(common/config.py: features, forbidden activities, outcome activity), where the target must already be listed.
 
-Usage
+Usage (from the repository root)
 -----
-    python 1b_generate_simulated_training_set.py
-    python 1b_generate_simulated_training_set.py --source_case_study BPI12 --target_case_study BPI12_sim
-    python 1b_generate_simulated_training_set.py --n_train_traces 3737 --seed 7
-    python 1b_generate_simulated_training_set.py --force_rediscover   # ignore the params cache
+    python experiments/fully_simulated_bpi12/generate_simulated_training_set.py
+    python experiments/fully_simulated_bpi12/generate_simulated_training_set.py --source_case_study BPI12 --target_case_study BPI12_sim --max_depth_tree 3
+    python experiments/fully_simulated_bpi12/generate_simulated_training_set.py --n_train_traces 3737 --seed 7
+    python experiments/fully_simulated_bpi12/generate_simulated_training_set.py --force_rediscover   # ignore the params cache
 """
 import argparse
 import math
@@ -55,28 +56,27 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 import pm4py
-from pm4py.objects.log.importer.xes import importer as xes_importer
 
+from common import config, paths
 from prosit.simulator import SimulatorParameters, SimulatorEngine
+from simulation.simulator_discovery import load_or_discover_parameters
 
-from utils.get_features import get_features
-from utils.pre_processing_functions import (
+from preprocessing.get_features import get_features
+from preprocessing.pre_processing_functions import (
     getting_total_time,
     preprocessing_activity_frequency,
     add_next_act_res,
     prepare_data_and_add_features,
     data_labelling,
-    remove_short_traces,
-    MIN_CASE_EVENTS,
 )
 
 warnings.filterwarnings("ignore")
 
-CASE_ID_NAME = "case:concept:name"
-START_DATE_NAME = "start:timestamp"
-END_DATE_NAME = "time:timestamp"
-ACTIVITY_COLUMN_NAME = "concept:name"
-RESOURCE_COLUMN_NAME = "org:resource"
+CASE_ID_NAME = config.case_id_name
+START_DATE_NAME = config.start_date_name
+END_DATE_NAME = config.end_date_name
+ACTIVITY_COLUMN_NAME = config.activity_column_name
+RESOURCE_COLUMN_NAME = config.resource_column_name
 DATE_FORMAT = "%Y-%m-%d %H:%M:%S.%f"
 
 
@@ -88,8 +88,7 @@ def parse_args():
                         help="Case study whose discovered simulation parameters, Petri net, "
                              "training-set size and real test set are used (default: BPI12).")
     parser.add_argument("--target_case_study", type=str, default="BPI12_sim",
-                        help="Output case-study folder under case_studies/ (default: BPI12_sim). "
-                             "Must already exist with a populated discovery_output/.")
+                        help="Output case study (default: BPI12_sim); it must be listed in common/config.py.")
     parser.add_argument("--n_train_traces", type=int, default=None,
                         help="Number of simulated traces to keep as training data. "
                              "Defaults to the distinct-case count of the source train_data.csv.")
@@ -127,7 +126,7 @@ def parse_args():
                         help="0 (default) discovers CONTEXT-INDEPENDENT simulation parameters: a "
                              "single global empirical probability per transition/duration, "
                              "ignoring case history and attributes entirely (rules_mode=False, "
-                             "the 4_run_recommendation_simulation.py default -- see "
+                             "the 4a_discover_simulator.py default is 3 -- see "
                              "prosit/discovery/cf_discovery.py's 'if not max_depths_cv' branch). "
                              ">0 discovers a small decision tree per transition/activity/resource, "
                              "CONDITIONED on case history and attributes (rules_mode=True) -- this "
@@ -138,84 +137,40 @@ def parse_args():
                         )
     parser.add_argument("--pnml_path", type=str, default=None,
                         help="Override the Petri net used for discovery+simulation (default: "
-                             "case_studies/<source>/discovery_output/petri_net_fitness1_<source>.pnml, the "
+                             "outputs/0_log_preparation/<source>/petri_net_fitness1_<source>.pnml, the "
                              "net step 4 simulates; e.g. petri_net_bestfscore_<source>.pnml for the Split Miner "
                              "net used before 2026-10-09). The simulation-parameters cache filename includes "
                              "the pnml's stem, so every net's discovery is cached separately.")
     return parser.parse_args()
 
 
-def _find_xes_log(case_dir: Path, case_study: str) -> Path:
-    """Locate the historical .xes log for a case study (filename casing is not consistent)."""
-    exact = case_dir / f"log_{case_study}.xes"
-    if exact.exists():
-        return exact
-    candidates = sorted(case_dir.glob("log_*.xes"))
-    if len(candidates) == 1:
-        return candidates[0]
-    raise FileNotFoundError(
-        f"No unambiguous .xes event log under {case_dir} (tried {exact.name} and log_*.xes)."
-    )
-
-
-def load_simulator(source_dir: Path, source_case_study: str, force_rediscover: bool,
+def load_simulator(source_case_study: str, force_rediscover: bool,
                    max_depth_tree: int = 0, pnml_path: str | None = None) -> SimulatorEngine:
     """Rebuild the SimulatorEngine for the source case study from its Petri net and its
-    (cached, or freshly discovered) simulation parameters. Mirrors 4_run_recommendation_simulation.py's
-    setup_simulator (same default net, petri_net_fitness1_<source>.pnml, and cache naming).
+    (cached, or freshly discovered) simulation parameters (simulation/simulator_discovery.py, the same
+    functions as 4a_discover_simulator.py; same default net, petri_net_fitness1_<source>.pnml, and cache naming).
 
     max_depth_tree selects the discovery mode (see parse_args' help) and the cache filename, so
-    a depth>0 (context-dependent, "rules") discovery never overwrites the depth-0 cache the rest
-    of the pipeline (3_/4_/5_/6_) reads for the source case study. pnml_path, when given, overrides
-    which .pnml is used (e.g. a manually-patched net); the cache filename then also includes the
+    a depth>0 (context-dependent, "rules") discovery never overwrites the cache steps 4-5 read
+    for the source case study. pnml_path, when given, overrides which .pnml is used (relative paths
+    are taken under outputs/0_log_preparation/<source>/); the cache filename then also includes the
     net's own stem, so a patched net's discovery is never confused with the original net's.
     """
     if pnml_path:
         resolved_pnml_path = Path(pnml_path)
         if not resolved_pnml_path.is_absolute():
-            resolved_pnml_path = source_dir / "discovery_output" / resolved_pnml_path
+            resolved_pnml_path = paths.log_preparation_dir(source_case_study) / resolved_pnml_path
     else:
-        # the same net step 4 simulates by default (see 4_run_recommendation_simulation.PETRI_NETS)
-        resolved_pnml_path = source_dir / "discovery_output" / f"petri_net_fitness1_{source_case_study}.pnml"
-    pnml_path = resolved_pnml_path
+        # the same net step 4 simulates by default (see simulation/simulator_discovery.PETRI_NETS)
+        resolved_pnml_path = paths.petri_net(source_case_study, "fitness1")
 
     # the cache is named after the net (and the depth), as in step 4: two nets never share their parameters
-    depth_tag = f"_depth{max_depth_tree}" if max_depth_tree > 0 else ""
-    params_cache_path = source_dir / "discovery_output" / f"simulator_params_{source_case_study}_{pnml_path.stem}{depth_tag}.json"
-
-    if not pnml_path.exists():
-        raise FileNotFoundError(
-            f"No Petri net at {pnml_path}. Generate it first (see discovery/)."
-        )
-    print(f"Loading Petri net: {pnml_path}")
-    net, im, fm = pm4py.read_pnml(str(pnml_path))
-
-    params = SimulatorParameters(net, im, fm)
-    if params_cache_path.exists() and not force_rediscover:
-        print(f"Loading cached simulation parameters: {params_cache_path}")
-        try:
-            params.from_json(str(params_cache_path))
-        except ValueError as exc:
-            # stale cache (e.g. execution times in working minutes, transition weights keyed by label): rediscovered
-            print(f"WARNING: cached simulation parameters are invalid ({exc}); rediscovering them.")
-            params = SimulatorParameters(net, im, fm)
-    if params.time_first_models is None:
-        if params_cache_path.exists() and not force_rediscover:
-            # cache written before the time-first models existed: rediscover, so the generated
-            # traces come from the same simulator used for the recommendations
-            print("WARNING: the cached parameters have no time-first models; rediscovering them.")
-        params = SimulatorParameters(net, im, fm)
-        log_path = _find_xes_log(source_dir, source_case_study)
-        print(f"Discovering simulation parameters (max_depth_tree={max_depth_tree}) from the "
-              f"whole event log without the cases with fewer than {MIN_CASE_EVENTS} events: {log_path}")
-        log = remove_short_traces(xes_importer.apply(str(log_path)))
-        print(f"  ({len(log)} cases; this can take a few minutes"
-              f"{' -- longer with max_depth_tree>0, a decision tree is fit per transition/activity/resource' if max_depth_tree > 0 else ''})...")
-        params.discover_from_eventlog(log, max_depth_tree=max_depth_tree)
-        params_cache_path.parent.mkdir(parents=True, exist_ok=True)
-        params.to_json(str(params_cache_path))
-        print(f"Cached simulation parameters to {params_cache_path}")
-
+    params_cache_path = paths.simulator_params(source_case_study, resolved_pnml_path, max_depth_tree)
+    # a cache without the time-first models is rediscovered, so the generated traces come from the same
+    # simulator used for the recommendations
+    params = load_or_discover_parameters(source_case_study, resolved_pnml_path, params_cache_path,
+                                         max_depth_tree=max_depth_tree, force_rediscover=force_rediscover,
+                                         require_time_first=True)
     return SimulatorEngine(params)
 
 
@@ -282,7 +237,7 @@ def write_xes(sim: pd.DataFrame, path: Path) -> None:
 
 
 def run_feature_pipeline(sim: pd.DataFrame, label_rule: str) -> pd.DataFrame:
-    """Reproduce 1_data_preprocessing.py's data_pre_processing() on an in-memory event
+    """Reproduce 1_preprocessing.py's data_pre_processing() on an in-memory event
     log, with the outcome label computed for `label_rule` (the target folder name is
     unknown to data_labelling)."""
     data = sim.copy()
@@ -388,9 +343,9 @@ def main():
     target_case_study = args.target_case_study
     label_rule = args.label_rule or source_case_study
 
-    source_dir = Path("case_studies") / source_case_study
-    target_dir = Path("case_studies") / target_case_study
-    target_dir.mkdir(parents=True, exist_ok=True)
+    source_dir = paths.preprocessing_dir(source_case_study)  # train / test sets of the real case study
+    target_dir = paths.ensure_dir(paths.preprocessing_dir(target_case_study))
+    target_log_dir = paths.ensure_dir(paths.log_preparation_dir(target_case_study))
 
     if not source_dir.exists():
         raise SystemExit(f"Source case study folder not found: {source_dir}")
@@ -412,13 +367,13 @@ def main():
     print(f"First-arrival timestamp: {t_start}")
 
     # --- simulate --------------------------------------------------------
-    engine = load_simulator(source_dir, source_case_study, args.force_rediscover, args.max_depth_tree, args.pnml_path)
+    engine = load_simulator(source_case_study, args.force_rediscover, args.max_depth_tree, args.pnml_path)
     n_sim = math.ceil(n_target * args.oversample)
     sim = simulate_event_log(engine, n_sim, t_start, args.seed, engine.simulation_parameters)
 
-    write_xes(sim, target_dir / f"log_{target_case_study}.xes")
-    sim.to_csv(target_dir / "simulated_event_log.csv", index=False)
-    print(f"Wrote {target_dir / 'simulated_event_log.csv'}")
+    write_xes(sim, target_log_dir / f"log_{target_case_study}.xes")
+    sim.to_csv(target_log_dir / "simulated_event_log.csv", index=False)
+    print(f"Wrote {target_log_dir / 'simulated_event_log.csv'}")
 
     # --- feature pipeline ----------------------------------------------
     print("\n" + "=" * 60)
@@ -450,13 +405,10 @@ def main():
     print(" DONE ")
     print("*" * 60)
     print(f"Next: train on the synthetic set with\n"
-          f"  python 2_training_predictive_model.py\n"
-          f"('{target_case_study}' is already wired into get_features / data_labelling / "
-          f"the scripts 2-6 case-study configs and the BPI12 dtype handling.)")
+          f"  python pipeline/2_predictive_models/2a_train_models.py --case_studies {target_case_study}\n"
+          f"('{target_case_study}' must be listed in common/config.py and in data_labelling.)")
 
 
 if __name__ == "__main__":
     main()
 
-# Running commands:
-# python 1b_generate_simulated_training_set.py --source_case_study BPI12 --target_case_study BPI12_sim

@@ -124,7 +124,7 @@ def normalize_remaining_time(case_study, train_data, test_data, save_plot=True):
     # plt.ylim([0, 8.5])
     # plt.tight_layout()
     
-    # output_dir = Path(f"./case_studies/{case_study}")
+    # output_dir = paths.preprocessing_dir(case_study)
     # output_dir.mkdir(parents=True, exist_ok=True)
     # save_path = output_dir / "normalization_plot.png"
     

@@ -1,19 +1,19 @@
 #!/usr/bin/env python3
 """
-7_inspect_baseline_traces.py
+inspect_simulated_traces.py
 
 Diagnostic tool: for a handful of randomly sampled case ids, shows side by
 side, step by step:
   - the real prefix (test_log.csv)
   - what REALLY happened next (test_data.csv, the ground-truth continuation)
-  - what each of the n_sim simulations generated next, for a chosen method
-      (case_studies/<case_study>/prosit_simulation_results/exhaustive/<rank>/sim_i.csv
-      for 'exhaustive', or .../baseline/sim_i.csv for 'baseline')
+  - what each of the n_sim simulations generated next, for a chosen scenario
+      (outputs/4_simulation/<case_study>/exhaustive/<rank>/sim_i.csv
+      for 'recommendation', or .../baseline/sim_i.csv for 'baseline')
   - the recommended (activity / resource) pair for that case, taken from
-      recommendations_<case_study>_<method>_top<rank>of<k>.csv, so it is easy
+      recommendations_<case_study>_exhaustive_top<rank>of<k>.csv, so it is easy
       to eyeball whether the simulated continuation actually follows it.
 
-This is meant purely for visual/manual inspection -- does a given method's
+This is meant purely for visual/manual inspection -- does a given scenario's
 simulated continuation look at all plausible compared to reality, and does it
 respect the recommendation? -- not for computing any aggregate metric.
 
@@ -30,12 +30,14 @@ don't follow it, and excluding the ones legitimately not expected to -- no
 recommendation at that rank, excluded_no_recommendation.csv, or unreachable
 from the replayed prefix). No files are written; exit code is 1 on FAIL.
 
-Usage:
-    python 7_inspect_baseline_traces.py --case_study BAC --n_cases 5
-    python 7_inspect_baseline_traces.py --case_study BAC --rank 2 --n_cases 5
-    python 7_inspect_baseline_traces.py --case_study BAC --case_ids 201810001660,201810002650
-    python 7_inspect_baseline_traces.py --case_study BAC --method baseline --n_cases 5
-    python 7_inspect_baseline_traces.py --case_study BAC --validate
+The per-case tables are written to outputs/checks/inspection_output/ (--out_dir).
+
+Usage (from the repository root):
+    python checks/inspect_simulated_traces.py --case_study BAC --n_cases 5
+    python checks/inspect_simulated_traces.py --case_study BAC --rank 2 --n_cases 5
+    python checks/inspect_simulated_traces.py --case_study BAC --case_ids 201810001660,201810002650
+    python checks/inspect_simulated_traces.py --case_study BAC --scenario baseline --n_cases 5
+    python checks/inspect_simulated_traces.py --case_study BAC --validate
 """
 
 import argparse
@@ -46,7 +48,8 @@ from pathlib import Path
 
 import pandas as pd
 
-from utils.simulation_functions import check_recommendation_following
+from common import config, paths
+from simulation.simulation_functions import check_recommendation_following
 
 CASE_ID_NAME = "case:concept:name"
 ACTIVITY_COLUMN_NAME = "concept:name"
@@ -54,7 +57,6 @@ RESOURCE_COLUMN_NAME = "org:resource"
 START_DATE_NAME = "start:timestamp"
 END_DATE_NAME = "time:timestamp"
 
-SIM_SUBDIR = "prosit_simulation_results"
 BASELINE_FOLDER_NAME = "baseline"
 
 
@@ -65,16 +67,16 @@ def load_events(path: Path) -> pd.DataFrame:
     return df
 
 
-def resolve_sim_folder(case_dir: Path, method: str, rank: int) -> Path:
-    """Simulation folder for a method: rank-independent for baseline, <method>/<rank>/ otherwise."""
+def resolve_sim_folder(case_study: str, method: str, rank: int) -> Path:
+    """Simulation folder: rank-independent for baseline, exhaustive/<rank>/ otherwise."""
     if method == BASELINE_FOLDER_NAME:
-        return case_dir / SIM_SUBDIR / BASELINE_FOLDER_NAME
-    return case_dir / SIM_SUBDIR / method / str(rank)
+        return paths.simulation_runs_dir(case_study)
+    return paths.simulation_runs_dir(case_study, rank)
 
 
-def resolve_recommendation_file(case_dir: Path, case_study: str, method: str, rank: int) -> Path | None:
+def resolve_recommendation_file(case_study: str, method: str, rank: int) -> Path | None:
     """recommendations_<case_study>_<method>_top<rank>of<k>.csv for the requested rank (any k)."""
-    rec_dir = case_dir / "recommendations"
+    rec_dir = paths.recommendations_dir(case_study)
     if not rec_dir.exists():
         return None
     pattern = re.compile(
@@ -334,19 +336,17 @@ def build_comparison_table(prefix_len: int, real_cont: pd.DataFrame,
 def main():
     parser = argparse.ArgumentParser(
         description="Compare, step by step, prefix + real continuation vs "
-                    "method-simulated continuations for sampled case ids, and "
+                    "simulated continuations for sampled case ids, and "
                     "check whether the recommendation for each case is followed."
     )
-    parser.add_argument("--base_dir", type=str, default=".",
-                         help="Directory that contains case_studies/ (run from multi_obj/).")
     parser.add_argument("--case_study", type=str, required=True)
-    parser.add_argument("--method", type=str, default="exhaustive",
-                         choices=["baseline", "exhaustive"],
-                         help="Which simulation folder to compare against the real "
-                              "continuation: 'exhaustive' (default) or 'baseline' (no recommendation).")
+    parser.add_argument("--scenario", type=str, default="recommendation",
+                         choices=["recommendation", "baseline"],
+                         help="Which simulations to compare against the real continuation: 'recommendation' "
+                              "(default, the runs with the recommendation of --rank) or 'baseline' (no recommendation).")
     parser.add_argument("--rank", type=int, default=1,
                          help="Pareto rank of the recommendation to inspect (top<rank>of<k>). "
-                              "Defaults to 1; ignored for --method baseline.")
+                              "Defaults to 1; ignored for --scenario baseline.")
     parser.add_argument("--n_cases", type=int, default=5,
                          help="Number of random case ids to inspect (ignored if --case_ids given).")
     parser.add_argument("--case_ids", type=str, default=None,
@@ -355,7 +355,7 @@ def main():
     parser.add_argument("--max_steps", type=int, default=8,
                          help="Max number of post-prefix steps to display per case.")
     parser.add_argument("--seed", type=int, default=42)
-    parser.add_argument("--out_dir", type=str, default="inspection_output")
+    parser.add_argument("--out_dir", type=str, default=str(paths.OUTPUTS / "checks" / "inspection_output"))
     parser.add_argument("--validate", action="store_true",
                          help="Skip the per-case inspection. Instead check EVERY case in the "
                               "recommendation file and print one dataset-level pass/fail summary: "
@@ -363,8 +363,9 @@ def main():
                               "event in all simulations, and which ones don't. Exit code 1 on FAIL.")
     args = parser.parse_args()
 
-    base_dir = Path(args.base_dir)
-    case_dir = base_dir / "case_studies" / args.case_study
+    # the simulations with the recommendation are those of the (only) method, in file and folder names
+    args.method = BASELINE_FOLDER_NAME if args.scenario == "baseline" else config.METHOD
+    case_dir = paths.preprocessing_dir(args.case_study)  # test_log.csv, test_data.csv
     out_dir = Path(args.out_dir)
     if not args.validate:
         out_dir.mkdir(parents=True, exist_ok=True)
@@ -376,11 +377,11 @@ def main():
     test_log = load_events(case_dir / "test_log.csv")
     test_data = load_events(case_dir / "test_data.csv")
 
-    sim_folder = resolve_sim_folder(case_dir, args.method, rank)
+    sim_folder = resolve_sim_folder(args.case_study, args.method, rank)
     if is_baseline:
         print(f"Loading {args.n_sim} 'baseline' simulation file(s) from {sim_folder}...")
         print("NOTE: 'baseline' is the no-recommendation simulation; use "
-              "'--method exhaustive' to inspect recommendation-aware behavior.")
+              "'--scenario recommendation' to inspect recommendation-aware behavior.")
     else:
         print(f"Loading {args.n_sim} '{args.method}' rank-{rank} simulation file(s) from {sim_folder}...")
     if not sim_folder.exists():
@@ -391,7 +392,7 @@ def main():
     recommendations: dict = {}
     rec_path = None
     if not is_baseline:
-        rec_path = resolve_recommendation_file(case_dir, args.case_study, args.method, rank)
+        rec_path = resolve_recommendation_file(args.case_study, args.method, rank)
         if rec_path is None:
             print(f"\n[WARN] No recommendation file "
                   f"recommendations_{args.case_study}_{args.method}_top{rank}of*.csv found; "
