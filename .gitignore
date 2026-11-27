@@ -49,7 +49,7 @@ desktop.ini
 __MACOSX/
 
 # Derived transition-system caches (rebuilt on demand from train_data.csv)
-multi_obj/case_studies/*/cache/
+outputs/3_recommendations/*/cache/
 
 # CatBoost training logs (written automatically when allow_writing_files=True)
 catboost_info/
