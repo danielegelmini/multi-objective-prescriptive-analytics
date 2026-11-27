@@ -1,0 +1,2 @@
+case_study,real_n_traces,real_pct_positive,real_mean_duration_days,real_median_duration_days,real_std_duration_days,sim_full_n_traces,sim_full_pct_positive,sim_full_mean_duration_days,sim_full_median_duration_days,sim_full_std_duration_days
+BPI12,4685,47.876200640341516,18.626523193352504,15.102234525462963,11.420551524892948,3748,47.065101387406614,18.731993313100322,15.302962962962964,11.30195509782632

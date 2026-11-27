@@ -1,0 +1,27 @@
+====================================================================================================
+EVALUATION OF THE PREDICTIVE MODELS ON THE TEST SETS (step 2b)
+====================================================================================================
+
+--- mae_remaining_time ---
+                 MAE     RMSE  median |residual|
+dataset                                         
+BAC           5.0908  18.0458             0.9528
+BPIC2012      7.9052  12.0269             5.6721
+bpi17-before  9.1483  13.6654             7.2203
+bpi17-after   8.4227  12.9583             6.7563
+
+--- uncertainty ---
+              RMSE (d)  mean std (d)  mean std (model)    ENCE    c_v  coverage_1sigma  coverage_2sigma
+dataset                                                                                                
+BAC              18.05          6.72             0.484  0.2838  0.713            0.878            0.978
+BPIC2012         12.03          9.05             0.510  0.1407  0.494            0.637            0.958
+bpi17-before     13.67          9.94             0.549  0.1374  0.533            0.587            0.957
+bpi17-after      12.96         10.81             0.612  0.1732  0.466            0.741            0.976
+
+--- mae_combined_utility_vs_diem ---
+                 MAE    RMSE  median |residual|  MAE_DIEM   delta
+dataset                                                          
+BAC           0.0868  0.1606             0.0284      0.10 -0.0132
+BPIC2012      0.2033  0.2600             0.1928      0.25 -0.0467
+bpi17-before  0.2122  0.2769             0.1846      0.26 -0.0478
+bpi17-after   0.1981  0.2614             0.1649      0.26 -0.0619

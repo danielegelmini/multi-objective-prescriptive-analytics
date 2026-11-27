@@ -1,0 +1,23 @@
+====================================================================================================
+SIMULATOR VS GROUND TRUTH (step 4d)
+====================================================================================================
+
+--- simulation_residuals ---
+              n_cases  n_method_usable  true_RT_median_d  baseline_resid_median_d  baseline_resid_mean_d  method_resid_median_d  method_resid_mean_d
+dataset                                                                                                                                             
+BAC              1871             1871              6.60                    -0.11                   6.54                   0.14                 7.17
+BPIC2012          601              601             18.09                     3.27                   3.63                   4.00                 5.06
+bpi17-before     1168             1168             30.38                     8.66                   7.74                  13.36                11.59
+bpi17-after      1799             1799             24.85                     5.68                   4.71                   8.71                 7.71
+
+--- case_durations ---
+                             cases  mean (d)  median (d)  std (d)
+dataset      sample                                              
+BAC          whole real log  29029      16.2         8.6     31.3
+             baseline runs   18760      14.3         7.8     26.4
+BPIC2012     whole real log   4685      18.6        15.1     11.4
+             baseline runs    6230      21.0        16.5     13.8
+bpi17-before whole real log  12121      20.2        16.1     12.6
+             baseline runs   12180      21.6        17.7     13.9
+bpi17-after  whole real log  14066      21.9        19.9     12.2
+             baseline runs   18400      23.6        21.3     13.8

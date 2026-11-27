@@ -53,3 +53,6 @@ outputs/3_recommendations/*/cache/
 
 # CatBoost training logs (written automatically when allow_writing_files=True)
 catboost_info/
+
+# Outputs of the manual checks (checks/)
+outputs/checks/

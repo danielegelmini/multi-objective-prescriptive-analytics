@@ -1,8 +1,43 @@
 # Riorganizzazione del repository
 
 Piano per passare dalla struttura attuale (`multi_obj/` con script numerati e `case_studies/<cs>/` che mescola
-input e output) a una struttura con codice, input e output separati. **Da eseguire dopo la consegna del
-30/11/2026**, su un branch dedicato. Niente di questo è stato ancora applicato.
+input e output) a una struttura con codice, input e output separati.
+
+## Stato (27/11/2026)
+
+Applicato sul branch `riorganizzazione` (worktree `tesi magistrale/Code_riorganizzazione`), fasi 0-5 e parte della 6.
+Differenze rispetto al piano:
+- **Dati e output restano tracciati** (spostati con `git mv`): se il branch smettesse di tracciarli, il merge li
+  cancellerebbe dalla cartella `Code/`. Smettere di tracciarli è un passo successivo, su `main` dopo il merge:
+  `git rm -r --cached data outputs` + `.gitignore` (i file restano sul disco).
+- **Modelli risalvati**: i `.joblib` dei modelli CatBoost erano pickle che citavano `utils.predictive_models_functions`;
+  sono stati caricati con un alias del vecchio nome e risalvati, e le predizioni (predict, probabilità, incertezze) dei
+  22 modelli sul test set sono identiche bit per bit prima e dopo.
+- **Due divisioni in più**: le funzioni di predizione da `recommendation_functions.py` a
+  `predictive_models/prediction.py`; quelle che leggono i risultati simulati da `simulation_functions.py` a
+  `evaluation/simulation_results.py`. Eliminate due funzioni morte (`to_be_named`, `preparing_data_for_simulation`).
+- **`load_split_time`** in `preprocessing/train_test_split.py`; **`OUTCOME_ACTIVITY`, `THESIS_NAMES`, `DIEM_MAE`** in
+  `config.py`.
+- **Script del test senza filtro** (`TEMP_files/test_no_confidence_filter/*.py`): lavorano su una copia del vecchio
+  layout, quindi sono rimasti nell'archivio; nel repo ci sono solo i loro risultati
+  (`outputs/experiments/confidence_filter/no_filter_test/results/`).
+- **`checks/inspect_simulated_traces.py`**: `--method baseline|exhaustive` diventa `--scenario baseline|recommendation`.
+- **Non fatto (fase 6)**: i percorsi delle figure in `zzz_latex/presentation/presentation.tex` e il rename di
+  `zzz_latex/` in `thesis/`, perché la tesi è ancora in scrittura su `main` e creerebbero conflitti. Il file `.pth` nei
+  due env non è stato creato (vedi README).
+- Archivio di quanto tolto dal repo: `tesi magistrale/archivio_code/`.
+
+**Verifica** (dettaglio in `RIORGANIZZAZIONE_VERIFICA.md`): gli stessi comandi, con gli stessi argomenti, lanciati sul
+codice originale (worktree temporaneo fermo su `main`) e sulla nuova struttura: **150 confronti su 150 identici**
+(tabelle degli step 3b, 4b, 4c, 5a, 5b, 5c; controlli `--validate`; liste dei casi candidati; figure 6a/6b/8e; tabelle
+del notebook contro gli script nuovi; esperimenti; preprocessing di BAC; filtro W_; reti fitness1; 3a su BPI12;
+simulazioni con seme fisso di BAC e BPI12). Due avvertenze emerse:
+- **l'ordine dei rank dello step 3 dipende da `PYTHONHASHSEED`** (ordine di iterazione di un `set`): due esecuzioni del
+  codice originale danno gli stessi insiemi di coppie raccomandate per ogni caso, ma a volte con i rank scambiati. Con
+  `PYTHONHASHSEED=0` codice vecchio e nuovo coincidono esattamente (raccomandazioni e simulazioni). Anche l'ordine delle
+  righe `<extension>` dei `.xes` scritti da pm4py dipende da questo.
+- il report e le tabelle committati dello step 5b sono stati prodotti con `--y 5`, non con `--y 10` come indicava
+  `CODICI DA RUNNARE.txt`.
 
 Segnaposto: `<cs>` = case study (BAC, BPI12, bpi17_before, bpi17_after, BPI12_sim), `<m>` = metodo
 (exhaustive), `<r>` = rank. I percorsi "attuali" sono relativi a `multi_obj/`.
