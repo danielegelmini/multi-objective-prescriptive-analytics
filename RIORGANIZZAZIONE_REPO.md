@@ -22,9 +22,10 @@ Differenze rispetto al piano:
   layout, quindi sono rimasti nell'archivio; nel repo ci sono solo i loro risultati
   (`outputs/experiments/confidence_filter/no_filter_test/results/`).
 - **`checks/inspect_simulated_traces.py`**: `--method baseline|exhaustive` diventa `--scenario baseline|recommendation`.
-- **Non fatto (fase 6)**: i percorsi delle figure in `zzz_latex/presentation/presentation.tex` e il rename di
-  `zzz_latex/` in `thesis/`, perché la tesi è ancora in scrittura su `main` e creerebbero conflitti. Il file `.pth` nei
-  due env non è stato creato (vedi README).
+- **Fase 6, aggiornamento del 15/12/2026**: merge in `main`; file `tesi_src.pth` creato nei due env; branch vecchi
+  cancellati (in locale e su GitHub); i sorgenti LaTeX (`zzz_latex/`) sono usciti dal repo e stanno in
+  `tesi magistrale/Tesi/latex/`, fuori da git. I 24 percorsi `multi_obj/...` della vecchia `presentation.tex` non sono
+  stati aggiornati (la presentazione della discussione, `presentation_defense.tex`, non ne usa).
 - Archivio di quanto tolto dal repo: `tesi magistrale/archivio_code/`.
 
 **Verifica** (dettaglio in `RIORGANIZZAZIONE_VERIFICA.md`): gli stessi comandi, con gli stessi argomenti, lanciati sul

@@ -17,8 +17,9 @@ experiments/                concluded experiments and supporting analyses
 checks/                     manual checks
 data/raw/<cs>/              original event logs (read only)
 outputs/<step>/<cs>/        everything the scripts write (outputs/experiments/<name>/ for the experiments)
-zzz_latex/                  thesis and presentation
 ```
+
+The LaTeX sources of the thesis and of the presentations are outside this repository, in `../Tesi/latex/`.
 
 Case studies (`<cs>`): BAC, BPI12, bpi17_before, bpi17_after (the four of the thesis) and BPI12_sim (fully simulated
 training log of BPI12, see `experiments/fully_simulated_bpi12/`).
