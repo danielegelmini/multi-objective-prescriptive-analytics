@@ -134,7 +134,6 @@ src/                     library, one package per step of the pipeline
   start_time_estimator/  the start-time estimation of Vinci et al.
 pipeline/<step>/         the scripts of the pipeline, in execution order
 experiments/             supporting experiments (time target, confidence-filter sweep, fully simulated log, Split Miner)
-checks/                  manual checks of the simulations
 data/raw/<log>/          original event logs
 outputs/<step>/<log>/    everything the scripts write (outputs/experiments/<name>/ for the experiments)
 docs/images/             figures of this README
@@ -217,8 +216,7 @@ Every script has a `--help`. Notes:
   set of recommended pairs does not). Set `PYTHONHASHSEED=0` for runs that are identical bit for bit.
 - Step 4b only reads the simulation parameters cached by 4a; `4b_simulate.py --summary_only` rebuilds the summary of
   the simulations from the results on disk.
-- The experiments are in `experiments/` (each script documents what it tests), and
-  `checks/inspect_simulated_traces.py --validate` checks that every simulated continuation follows its recommendation.
+- The experiments are in `experiments/`; each script documents what it tests.
 
 ## References
 
