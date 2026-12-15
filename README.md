@@ -22,6 +22,7 @@ both with and without the recommended step.
 - [Data](#data)
 - [Running the pipeline](#running-the-pipeline)
 - [References](#references)
+- [License](#license)
 
 ## How the method works
 
@@ -230,3 +231,16 @@ Every script has a `--help`. Notes:
 - L. Prokhorenkova, G. Gusev, A. Vorobev, A. V. Dorogush, A. Gulin. *CatBoost: Unbiased Boosting with Categorical
   Features.* NeurIPS 2018.
 - B. van Dongen. *BPI Challenge 2012* and *BPI Challenge 2017.* 4TU.ResearchData.
+
+## License
+
+This project is licensed under the GNU Affero General Public License v3.0 (see [LICENSE](LICENSE)), the same license
+as [pm4py](https://github.com/process-intelligence-solutions/pm4py), on which it relies.
+
+Third-party code included in the repository keeps its own terms:
+
+- `src/prosit/` is adapted from [ProSiT](https://github.com/franvinci/prosit) by Francesco Vinci, released under the
+  MIT License (see [src/prosit/LICENSE](src/prosit/LICENSE)).
+- `src/start_time_estimator/` is adapted from
+  [StartTimestampEstimator](https://github.com/Franc3sc4/StartTimestampEstimator) by Francesco Vinci, whose repository
+  does not specify a license.
