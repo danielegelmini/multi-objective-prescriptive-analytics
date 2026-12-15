@@ -1,7 +1,8 @@
 \documentclass[aspectratio=169]{beamer}
 % Defense presentation (at most 20 minutes), built from the thesis. The older working deck is presentation.tex.
 % Figures are in defense_images/ (copies of the thesis figures; pareto_examples_1x4.pdf is the 1x4 layout of the
-% thesis figure, same cases).
+% thesis figure, same cases). Version after the supervisors' feedback of 2026-12-04: the introduction and the method
+% explain why each choice is made, not how; formulas and the BAC diagnosis are extra slides after "Thank you".
 
 \usepackage[T1]{fontenc}
 \usepackage[utf8]{inputenc}
@@ -10,6 +11,13 @@
 \usepackage{booktabs}
 \usepackage{amsmath,amssymb}
 \usepackage{xcolor}
+\usepackage{colortbl}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,decorations.pathreplacing,shapes.misc,calc}
+\usepackage{pgfplots}
+\pgfplotsset{compat=1.17}
+\usepgfplotslibrary{fillbetween}
+\usepackage{appendixnumberbeamer}
 
 \usetheme{Ilmenau}
 \usecolortheme{beaver}
@@ -18,6 +26,35 @@
 \setbeamercolor{block title}{bg=Darkcandyapplered, fg=white}
 \setbeamercolor{frame title}{fg=Darkcandyapplered}
 \setbeamertemplate{itemize items}{\color{Darkcandyapplered}$\blacktriangleright$}
+% numbered lists: flat red circles with a white number (the theme default is a blue 3D ball)
+\setbeamertemplate{enumerate items}[circle]
+\setbeamercolor{item projected}{bg=Darkcandyapplered, fg=white}
+% title page: bold red title over a red rule, no gray box
+\setbeamertemplate{title page}{%
+  \vfill
+  \begin{center}
+    {\usebeamerfont{title}\color{Darkcandyapplered}\bfseries
+      % logos beside the title, drawn as an overlay so that the layout of the page does not change:
+      % University of Padua on the left, Fondazione Bruno Kessler on the right
+      \tikz[remember picture, overlay]{
+        \coordinate (titlebase) at (0,0);
+        \node[anchor=west, inner sep=0pt] at ($(current page.west |- titlebase) + (0.45cm,-0.25cm)$)
+          {\includegraphics[height=1.75cm]{defense_images/logo_unipd.png}};
+        \node[anchor=east, inner sep=0pt] at ($(current page.east |- titlebase) + (-0.35cm,-0.25cm)$)
+          {\includegraphics[height=1.2cm]{defense_images/logo_fbk.jpg}};
+      }%
+      \inserttitle\par}
+    \vspace{0.35cm}
+    {\color{Darkcandyapplered}\rule{0.55\linewidth}{0.8pt}\par}
+    \vspace{0.35cm}
+    {\large\insertsubtitle\par}
+    \vspace{0.6cm}
+    {\large\bfseries\insertauthor\par}
+    \vspace{0.15cm}
+    {\small\insertinstitute\par}
+  \end{center}
+  \vfill
+}
 \setbeamertemplate{footline}{\leavevmode%
   \begin{beamercolorbox}[wd=.50\paperwidth,left,ht=2.5ex,dp=1.5ex,rightskip=4pt plus 1pt,leftskip=4pt]{subsection in head/foot}
     \insertshortinstitute
@@ -28,12 +65,91 @@
 }
 \newcommand{\hl}[1]{\textcolor{Darkcandyapplered}{\textbf{#1}}}
 \newcommand{\Lrun}{\mathcal{L}^{\mathrm{run}}}
-\newlength{\twoblockheight}\setlength{\twoblockheight}{3.6cm} % common height of the two blocks of slide 4
+\newlength{\twoblockheight}\setlength{\twoblockheight}{4.9cm} % common height of the two blocks of the limits slide
+\newlength{\readblockheight}\setlength{\readblockheight}{3.85cm} % common height of the two blocks of RQ2: Reading the Table
+
+% ---------------------------------------------------------------------------------------------------------------------
+% Illustrative example of the online phase (hypothetical values, not from a real log).
+% x: estimated probability of a positive outcome (%), to maximize; y: estimated remaining time (days), to minimize.
+% Baseline (50, 12). Front: (46,7) (53,8) (58,9) (63,10.5) (68,12.8) (72,15). Dominated but kept: (52,10) (60,11.5)
+% (48,9.5) (65,13.5). Worse than the baseline on both KPIs, removed by the filter: (44,13) (40,15.5) (47,14.2)
+% (36,12.6) (42,14). Max-min dispersion with K = 3 on the front rescaled to [0,1]: (46,7) (63,10.5) (72,15).
+% Stage: 1 baseline, 2 candidates, 3 confidence filter, 4 Pareto front, 5 selected recommendations.
+\newcommand{\onlineplot}[1]{%
+  \begin{tikzpicture}
+    \begin{axis}[
+        width=5.9cm, height=6.0cm,
+        xmin=32, xmax=76, ymin=5.5, ymax=17,
+        xlabel={estimated KPI 1 (to maximize)},
+        ylabel={estimated KPI 2 (to minimize)},
+        label style={font=\scriptsize}, tick label style={font=\scriptsize},
+        legend style={at={(1.03,1.0)}, anchor=north west, font=\tiny, draw=gray!50, fill=white, row sep=-1pt},
+        legend cell align=left, clip=false]
+      % fixed corners of the bounding box: the plot keeps the same place on every slide, whatever the legend
+      \coordinate (bbSW) at (rel axis cs:-0.30,-0.32);
+      \coordinate (bbNE) at (rel axis cs:1.56,1.10);
+      \draw[gray, dashed] (axis cs:50,5.5) -- (axis cs:50,17);
+      \draw[gray, dashed] (axis cs:32,12) -- (axis cs:76,12);
+      \ifnum#1=1
+        \addplot[only marks, mark=square*, mark size=2.6pt, black] coordinates {(50,12)};
+        \addlegendentry{baseline $B$}
+      \fi
+      \ifnum#1=2
+        \addplot[only marks, mark=*, mark size=2.2pt, gray!80!black] coordinates {
+          (46,7.0) (53,8.0) (58,9.0) (63,10.5) (68,12.8) (72,15.0) (52,10.0) (60,11.5) (48,9.5) (65,13.5)
+          (44,13.0) (40,15.5) (47,14.2) (36,12.6) (42,14.0)};
+        \addlegendentry{candidate $C$}
+        \addplot[only marks, mark=square*, mark size=2.6pt, black] coordinates {(50,12)};
+        \addlegendentry{baseline $B$}
+      \fi
+      \ifnum#1=3
+        \fill[gray!15] (axis cs:32,12) rectangle (axis cs:50,17);
+        \addplot[only marks, mark=*, mark size=2.2pt, gray!80!black] coordinates {
+          (46,7.0) (53,8.0) (58,9.0) (63,10.5) (68,12.8) (72,15.0) (52,10.0) (60,11.5) (48,9.5) (65,13.5)};
+        \addlegendentry{kept}
+        \addplot[only marks, mark=x, mark size=3pt, very thick, Darkcandyapplered] coordinates {
+          (44,13.0) (40,15.5) (47,14.2) (36,12.6) (42,14.0)};
+        \addlegendentry{removed}
+        \addplot[only marks, mark=square*, mark size=2.6pt, black] coordinates {(50,12)};
+        \addlegendentry{baseline $B$}
+      \fi
+      \ifnum#1>3
+        \addplot[only marks, mark=x, mark size=2.5pt, gray!40] coordinates {
+          (44,13.0) (40,15.5) (47,14.2) (36,12.6) (42,14.0)};
+        \addlegendentry{removed}
+        \addplot[only marks, mark=o, mark size=2.2pt, thick, gray] coordinates {
+          (52,10.0) (60,11.5) (48,9.5) (65,13.5)};
+        \addlegendentry{dominated}
+        \addplot[Darkcandyapplered!60, dashed, thick, forget plot] coordinates {
+          (46,7.0) (53,8.0) (58,9.0) (63,10.5) (68,12.8) (72,15.0)};
+      \fi
+      \ifnum#1=4
+        \addplot[only marks, mark=*, mark size=2.4pt, Darkcandyapplered] coordinates {
+          (46,7.0) (53,8.0) (58,9.0) (63,10.5) (68,12.8) (72,15.0)};
+        \addlegendentry{Pareto front}
+      \fi
+      \ifnum#1=5
+        \addplot[only marks, mark=*, mark size=2.2pt, Darkcandyapplered!35] coordinates {
+          (53,8.0) (58,9.0) (68,12.8)};
+        \addlegendentry{front, not selected}
+        \addplot[only marks, mark=*, mark size=3.4pt, Darkcandyapplered, draw=black, thick] coordinates {
+          (46,7.0) (63,10.5) (72,15.0)};
+        \addlegendentry{recommendation}
+      \fi
+      \ifnum#1>3
+        \addplot[only marks, mark=square*, mark size=2.6pt, black] coordinates {(50,12)};
+        \addlegendentry{baseline $B$}
+      \fi
+    \end{axis}
+    \pgfresetboundingbox
+    \path[use as bounding box] (bbSW) rectangle (bbNE);
+  \end{tikzpicture}%
+}
 
 \title[Multi-Objective PrPA]{Supporting Users in Multi-Objective\\Prescriptive Analytics via Pareto Exploration}
-\subtitle{Master's Thesis Defense}
+\subtitle{University of Padua}
 \author{Daniele Gelmini}
-\institute[UniPD - Daniele Gelmini]{Department of Mathematics ``Tullio Levi-Civita''\\Università degli Studi di Padova}
+\institute[UniPD - Daniele Gelmini]{Department of Mathematics ``Tullio Levi-Civita''}
 \date{}
 
 \begin{document}
@@ -43,60 +159,191 @@
 % =====================================================================================================================
 \section{Introduction}
 
-\begin{frame}{Prescriptive Process Analytics with Several KPIs}
+\begin{frame}{A Motivating Example}
+  \small
+  An example: a loan application at a bank.
+  \vspace{0.3cm}
+
+  \centering
+  \begin{tikzpicture}[
+      ev/.style={draw, rounded corners, fill=gray!15, align=center, font=\scriptsize, minimum height=0.9cm,
+                 text width=1.9cm},
+      opt/.style={draw=Darkcandyapplered, thick, rounded corners, fill=Darkcandyapplered!8, align=center,
+                  font=\scriptsize, minimum height=0.75cm, text width=3.4cm},
+      >={Stealth[length=2mm]}]
+    \node[ev] (e1) {Application\\submitted};
+    \node[ev, right=0.35cm of e1] (e2) {Application\\pre-accepted};
+    \node[ev, right=0.35cm of e2] (e3) {Offer sent\\to the customer};
+    \node[font=\Large\bfseries, text=Darkcandyapplered, right=0.45cm of e3] (q) {?};
+    \node[opt, right=0.7cm of q, yshift=1.0cm] (o1) {Call the customer\\(employee A)};
+    \node[opt, right=0.7cm of q] (o2) {Call the customer\\(employee B)};
+    \node[opt, right=0.7cm of q, yshift=-1.0cm] (o3) {Prepare a new offer\\(employee C)};
+    \draw[->] (e1) -- (e2); \draw[->] (e2) -- (e3); \draw[->] (e3) -- (q);
+    \draw[->] (q) -- (o1.west); \draw[->] (q) -- (o2.west); \draw[->] (q) -- (o3.west);
+    \draw[decorate, decoration={brace, amplitude=5pt, mirror}] ([yshift=-0.15cm]e1.south west) --
+      ([yshift=-0.15cm]e3.south east) node[midway, below=6pt, font=\scriptsize] {what happened so far};
+  \end{tikzpicture}
+  \vspace{0.1cm}
+
+  \raggedright
   \begin{itemize}
-    \item Event logs record how the cases of a business process were executed: each case is a trace of events
-      (activity, resource, timestamp).
-    \item A running case is known through its \hl{prefix} $\sigma_{(k)} = \langle e_1, \dots, e_k \rangle$, the
-      events executed so far.
-    \item \hl{Prescriptive process analytics} (PrPA): given the prefix of a running case, recommend what to do
-      next to improve how the case ends.
-    \item How well a case ends is measured by \hl{KPIs}, and most approaches improve one of them.
+    \item The bank cares about two things: that the customer \hl{accepts the offer}, and that the application is
+      \hl{closed soon}.
+    \item An option can make acceptance more likely but take longer: \hl{no option is the best on both}.
   \end{itemize}
-  \vspace{0.2cm}
-  \begin{block}{Several KPIs at once}
-    A bank that closes the accounts of its customers wants to avoid corrective adjustments \emph{and} to close
-    each request quickly. The KPIs can conflict, so which next step to prefer depends on how much the decision-maker
-    values each of them.
-  \end{block}
+\end{frame}
+
+\begin{frame}{Process Mining: Event Logs}
+  \small
+  \begin{columns}[c]
+    \begin{column}{0.44\textwidth}
+      \begin{itemize}
+        \setlength{\itemsep}{3pt}
+        \item An \hl{event log} records how a business process was executed.
+        \item Each row is an \hl{event}: an \hl{activity} of a case, the \hl{resource} that performed it, and
+          when.
+        \item The events of one case, in order, form its \hl{trace}: $c_1 = \langle a, b, c, d\rangle$.
+        \item A \hl{running case} is known only through its \hl{prefix}: the events done so far, e.g.\
+          $\langle a, b\rangle$.
+      \end{itemize}
+    \end{column}
+    \begin{column}{0.54\textwidth}
+      \centering
+      \scriptsize
+      \setlength{\tabcolsep}{4pt}
+      \renewcommand{\arraystretch}{0.95}
+      \begin{tabular}{cccll}
+        \toprule
+        Case & Activity & Resource & Start & Completion \\
+        \midrule
+        \rowcolor{Darkcandyapplered!10} $c_1$ & $a$ & $r_1$ & Mar 4, 09:12 & Mar 4, 09:30 \\
+        \rowcolor{Darkcandyapplered!10} $c_1$ & $b$ & $r_2$ & Mar 4, 10:05 & Mar 4, 11:20 \\
+        $c_1$ & $c$ & $r_3$ & Mar 5, 08:40 & Mar 5, 09:15 \\
+        $c_1$ & $d$ & $r_2$ & Mar 5, 14:00 & Mar 5, 14:45 \\
+        \midrule
+        $c_2$ & $a$ & $r_1$ & Mar 4, 09:40 & Mar 4, 09:55 \\
+        $c_2$ & $c$ & $r_3$ & Mar 4, 13:10 & Mar 4, 13:50 \\
+        $c_2$ & $e$ & $r_4$ & Mar 6, 10:00 & Mar 6, 10:30 \\
+        \midrule
+        $c_3$ & $a$ & $r_1$ & Mar 5, 08:55 & Mar 5, 09:10 \\
+        $c_3$ & $b$ & $r_2$ & Mar 5, 11:00 & Mar 5, 12:10 \\
+        $c_3$ & $c$ & $r_3$ & Mar 6, 09:00 & Mar 6, 09:40 \\
+        $c_3$ & $e$ & $r_4$ & Mar 7, 15:20 & Mar 7, 15:35 \\
+        \bottomrule
+      \end{tabular}
+
+      \vspace{0.1cm}
+      An event log of three cases; shaded, the prefix $\langle a, b\rangle$ of $c_1$.
+    \end{column}
+  \end{columns}
+\end{frame}
+
+\begin{frame}{Prescriptive Process Analytics}
+  \small
+  \centering
+  \vspace{0.3cm}
+  \begin{tikzpicture}[
+      ev/.style={draw, rounded corners, fill=gray!15, minimum size=0.75cm, font=\small},
+      >={Stealth[length=2mm]}]
+    \node[ev] (a) {$a$};
+    \node[ev, right=0.3cm of a] (b) {$b$};
+    \node[ev, right=0.3cm of b] (c) {$c$};
+    \node[draw=Darkcandyapplered, very thick, rounded corners, fill=Darkcandyapplered!10, minimum height=0.75cm,
+          right=0.9cm of c, font=\small] (n) {next step $(a', r')$\,?};
+    \node[draw, rounded corners, minimum height=0.75cm, right=0.9cm of n, align=center, font=\scriptsize] (k)
+      {end of the case:\\KPIs};
+    \draw[->] (a) -- (b); \draw[->] (b) -- (c); \draw[->] (c) -- (n); \draw[->, dashed] (n) -- (k);
+    \draw[decorate, decoration={brace, amplitude=5pt, mirror}] ([yshift=-0.12cm]a.south west) --
+      ([yshift=-0.12cm]c.south east) node[midway, below=6pt, font=\scriptsize] {prefix of a running case};
+  \end{tikzpicture}
+  
+
+  \raggedright
+  \begin{itemize}
+    \setlength{\itemsep}{4pt}
+    \item \hl{Prescriptive process analytics} (PrPA): given the prefix of a running case, \hl{recommend what to do
+      next} to improve how the case ends.
+    \item A recommendation is a \hl{next step}: the next activity and the resource that performs it.
+    \item How well a case ends is measured by \hl{KPIs}, e.g.\ the outcome and the remaining time.
+    \item With several KPIs the problem is \hl{multi-objective}: the KPIs can conflict, so there is no single
+      best step.
+  \end{itemize}
 \end{frame}
 
 \begin{frame}{Starting Point: Le et al.\ (2025)}
-  Le et al.\ recommend the \hl{next step} of a running case, an activity and the resource that performs it.
-  \vspace{0.3cm}
-  \begin{enumerate}
-    \item A \hl{transition system} built from the log gives the possible next steps of the prefix: those observed
-      after similar prefixes.
-    \item[]
-    \item The KPIs are combined into a \hl{utility function}, a weighted sum with weights $w_j$ set by the decision-maker:
-      \[ U = \sum_{j} w_j\, F_j. \]
-    \item A \hl{single model} estimates the utility $\hat{U}$ of every possible step, and the step with the
-      optimal $\hat{U}$ is recommended.
-  \end{enumerate}
+  \small
+  One of the first \hl{PrPA} approaches that optimize \hl{multiple KPIs} at the same time.
+  \vspace{0.4cm}
+
+  \centering
+  \begin{tikzpicture}[
+      bx/.style={draw, rounded corners, align=center, font=\scriptsize, minimum height=1.1cm},
+      >={Stealth[length=2mm]}]
+    \node[bx, fill=gray!15, text width=2.0cm] (p) {Prefix of a\\running case};
+    \node[bx, right=0.45cm of p, text width=3.3cm] (u) {The KPIs are combined into\\one score:\\
+      $U = w_1 F_1 + \dots + w_n F_n$\\(weights fixed in advance)};
+    \node[bx, right=0.45cm of u, text width=2.6cm] (m) {One model \\estimates $U$\\for every \\possible step};
+    \node[bx, right=0.45cm of m, text width=2.2cm, fill=Darkcandyapplered!15, draw=Darkcandyapplered, thick] (r)
+      {\textbf{One} \\recommended\\next step};
+    \draw[->] (p) -- (u); \draw[->] (u) -- (m); \draw[->] (m) -- (r);
+  \end{tikzpicture}
+  \vspace{0.4cm}
+
+  \raggedright
+  \begin{itemize}
+    \item It returns the next step that optimizes a \hl{weighted combination} of the $n$ KPIs.
+    \item The weights, chosen by the decision-maker, say how much each KPI matters.
+  \end{itemize}
 \end{frame}
 
-\begin{frame}{Limits and Contributions}
-  \vspace{0.3cm}
+\begin{frame}{Limits of Existing Approaches}
+  \footnotesize
   \begin{columns}[T]
     \begin{column}{0.48\textwidth}
-      \begin{block}{Two limits}
+      \begin{block}{Existing approaches: one dimension}
         \begin{minipage}[t][\twoblockheight][t]{\linewidth}
+        \centering
+        \vspace{2.5mm}
+        \begin{tikzpicture}[>={Stealth[length=2mm]}]
+          \path (0,0) rectangle (5.4,1.8);
+          \draw[->] (0,0.7) -- (5.2,0.7);
+          \node[font=\scriptsize] at (2.3,0.3) {one score $U = w_1 F_1 + \dots + w_n F_n$};
+          \foreach \x in {0.4,0.9,1.3,1.8,2.2,2.7,3.0,3.5,3.9}
+            \fill[gray!80!black] (\x,0.7) circle (2.2pt);
+          \fill[Darkcandyapplered] (4.6,0.7) circle (3pt);
+          \draw[black, thick] (4.6,0.7) circle (5pt);
+          \node[font=\scriptsize, text=Darkcandyapplered] at (4.6,1.25) {one step};
+        \end{tikzpicture}\par
+        \raggedright
+        \vspace{2.5mm}
         \begin{enumerate}
-          \item The weights are fixed \emph{a priori}, before any recommendation is seen.
-          \item[]
-          \item There is no measure of how certain the choice is.
+          \item The weights are fixed \emph{a priori}, before any result is seen.
+          \item A \hl{single step} is returned: no alternative trade-off.
+          \item No measure of how \hl{certain} the choice is.
         \end{enumerate}
         \end{minipage}
       \end{block}
     \end{column}
     \begin{column}{0.48\textwidth}
-      \begin{block}{Contributions}
+      \begin{block}{Our approach: one dimension per KPI}
         \begin{minipage}[t][\twoblockheight][t]{\linewidth}
+        \centering
+        \begin{tikzpicture}[>={Stealth[length=2mm]}, x=1cm, y=0.6cm]
+          \draw[->] (0,0) -- (5.4,0) node[below left, font=\scriptsize] {KPI 1};
+          \draw[->] (0,0) -- (0,3.0) node[right, font=\scriptsize] {KPI 2};
+          \foreach \p in {(1.2,2.5),(2.0,2.2),(2.8,2.6),(1.6,1.6),(3.4,1.9),(2.6,1.4)}
+            \fill[gray!80!black] \p circle (2.2pt);
+          \draw[Darkcandyapplered!60, dashed, thick] (1.0,0.4) -- (2.2,0.7) -- (3.3,1.1) -- (4.3,1.7) -- (5.0,2.6);
+          \foreach \p in {(2.2,0.7),(4.3,1.7)}
+            \fill[Darkcandyapplered!40] \p circle (2.6pt);
+          \foreach \p in {(1.0,0.4),(3.3,1.1),(5.0,2.6)}
+            {\fill[Darkcandyapplered] \p circle (3pt); \draw[black, thick] \p circle (5pt);}
+        \end{tikzpicture}\par
+        \raggedright
         \begin{enumerate}
-          \item A \hl{separate model for each KPI}.
-          \item A few alternatives from the \hl{Pareto front}: the trade-off is chosen \emph{after} seeing them.
-          \item \hl{Calibrated uncertainty}: a step is recommended only if it is likely enough to improve at
-            least one KPI.
+          \item A separate \hl{model for each KPI}: no weights.
+          \item A few alternatives from the \hl{Pareto front}, chosen \emph{a posteriori}.
+          \item \hl{Calibrated uncertainty}: only steps likely to improve a KPI.
         \end{enumerate}
         \end{minipage}
       \end{block}
@@ -108,109 +355,361 @@
 \section{Method}
 
 \begin{frame}{Overview of the Method}
-  \centering
-  \includegraphics[width=0.88\linewidth]{defense_images/method_diagram_v2.png}
+  \begin{columns}[c]
+    \begin{column}{0.78\textwidth}
+      \centering
+      \includegraphics[width=\linewidth]{defense_images/method_diagram_v2.png}
+    \end{column}
+    \begin{column}{0.21\textwidth}
+      \footnotesize
+      \raggedright
+      \hl{Offline}, once: from the completed cases, learn which steps are possible and how each step affects each
+      KPI.
+
+      \vspace{0.5cm}
+      \hl{Online}, for each request: from the prefix of a running case, estimate, filter and select the
+      recommendations.
+    \end{column}
+  \end{columns}
 \end{frame}
 
 \begin{frame}{Offline Phase}
+  The input is an event log of \hl{completed cases}.
+  \vspace{0.3cm}
+  \begin{itemize}
+    \setlength{\itemsep}{6pt}
+    \item \hl{Feasibility prescription module}: which next steps are possible for a prefix?
+    \item \hl{Prefix training set}: each completed case cut after every event, since the method works on running
+      cases.
+    \item \hl{One model per KPI}: what each next step does to each KPI, and how sure the estimate is.
+    \item \hl{Calibration}: an uncertainty we can trust.
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{Feasibility Prescription Module}
   \small
-  \begin{itemize}
-    \setlength{\itemsep}{1pt}
-    \item \textbf{Feasibility prescription module.} The candidate next steps of a prefix are the activities
-      observed in the log after its last $w$ activities, each with the resources observed to perform it.
-    \item \textbf{Training set.} Every prefix of the completed cases, encoded with the activity frequencies and the
-      case attributes, together with the next step $(a, r)$ that followed it.
-    \item \textbf{No next step.} A copy of each prefix without the next step teaches the models to estimate the
-      KPIs of the prefix as it stands when it is cut: the \hl{baseline}, the current situation that a
-      recommended step has to improve.
-    \item \textbf{One model per KPI} (CatBoost): a classifier for a KPI with two values, a probabilistic regressor
-      (mean and variance) for a KPI with continuous values. No weights are needed.
-    \item \textbf{Uncertainty and calibration.} Each model is used as a \hl{virtual ensemble} of $M$ members, and
-      calibrated with a single scaling factor, fitted on a validation set by minimizing the negative
-      log-likelihood and kept for the final model.
-  \end{itemize}
+  \begin{columns}[c]
+    \begin{column}{0.36\textwidth}
+      \begin{itemize}
+        \setlength{\itemsep}{4pt}
+        \item Only steps that \hl{really followed} similar prefixes in the log: realistic steps, which the models
+          have seen.
+        \item Each activity comes with the resources that performed it.
+        \item Steps that decide the outcome by themselves (e.g.\ the customer accepts) are never recommended.
+      \end{itemize}
+    \end{column}
+    \begin{column}{0.62\textwidth}
+      \centering
+      \begin{tikzpicture}[scale=1.0, transform shape,
+        >={Stealth[length=2mm]},
+        state/.style={draw, rounded corners, minimum height=7mm, font=\small, inner sep=3pt},
+        lbl/.style={font=\scriptsize, inner sep=1.5pt}]
+        \node[state] (s0) at (0,0)      {$\langle\,\rangle$};
+        \node[state] (a)  at (1.5,0)    {$\langle a\rangle$};
+        \node[state] (ab) at (3.0,0.9)  {$\langle a,b\rangle$};
+        \node[state] (ac) at (3.0,-0.9) {$\langle a,c\rangle$};
+        \node[state, draw=Darkcandyapplered, very thick, fill=Darkcandyapplered!10] (bc) at (5.0,0.9) {$\langle b,c\rangle$};
+        \node[state] (cd) at (7.0,1.6)  {$\langle c,d\rangle$};
+        \node[state] (ce) at (7.0,-0.6) {$\langle c,e\rangle$};
+        \path[->]
+          (s0) edge node[lbl,above]      {$a$} (a)
+          (a)  edge node[lbl,above left] {$b$} (ab)
+          (a)  edge node[lbl,below left] {$c$} (ac)
+          (ab) edge node[lbl,above]      {$c$} (bc)
+          (ac) edge node[lbl,below]      {$e$} (ce);
+        \path[->, Darkcandyapplered, very thick]
+          (bc) edge node[lbl,above left] {$d$} (cd)
+          (bc) edge node[lbl,above right] {$e$} (ce);
+      \end{tikzpicture}
+
+      \vspace{0.3cm}
+      \footnotesize
+      Transition system of the example log (last two activities).\\
+      Prefix $\langle a,b,c\rangle$ $\rightarrow$ state $\langle b,c\rangle$ $\rightarrow$ possible next
+      activities \hl{$d$} or \hl{$e$}.
+    \end{column}
+  \end{columns}
 \end{frame}
 
-\begin{frame}{Online Phase: Candidates and Baseline}
-  Given the prefix $x$ of a running case:
-  \begin{itemize}
-    \item every feasible pair $(a, r)$ gives a \hl{candidate} $C$, with input $x_C = (x, a, r)$;
-    \item the \hl{baseline} $B$ is the same prefix with no next step, $x_B = (x, \varnothing, \varnothing)$.
-  \end{itemize}
-  \vspace{0.2cm}
-  Each of the $M$ members of an ensemble estimates both inputs:
-  \[
-    v_m(x_C), \; v_m(x_B), \qquad m = 1, \dots, M,
-  \]
-  the calibrated logit for a classifier, the mean for a regressor.
-  \vspace{0.2cm}
-  \begin{block}{Goal}
-    For every KPI $F_j$, the probability $p_j(C)$ that the candidate improves the KPI over the baseline.
-  \end{block}
-\end{frame}
-
-\begin{frame}{Online Phase: Probability of Improving on the Baseline}
+\begin{frame}{One Model per KPI}
   \small
+  \centering
+  \begin{tikzpicture}[
+      bx/.style={draw, rounded corners, align=center, font=\scriptsize, minimum height=0.9cm},
+      >={Stealth[length=2mm]}]
+    \node[bx, fill=gray!15, text width=2.6cm] (in) {prefix\\+\\ a next step (or none)};
+    \node[bx, right=1.0cm of in, yshift=0.85cm, text width=2.7cm] (m1) {\textbf{categorical} KPI:\\classifier};
+    \node[bx, right=1.0cm of in, yshift=-0.85cm, text width=2.7cm] (m2) {\textbf{continuous} KPI:\\probabilistic
+      regressor};
+    \draw[->] (in.east) -- (m1.west); \draw[->] (in.east) -- (m2.west);
+    % output 1: probability of each value of the KPI
+    \begin{scope}[shift={($(m1.east)+(0.9,-0.35)$)}]
+      \fill[Darkcandyapplered] (0,0) rectangle (0.35,0.7);
+      \fill[gray!60] (0.9,0) rectangle (1.25,0.3);
+      \draw (-0.1,0) -- (1.35,0);
+      \node[font=\tiny, below] at (0.17,0) {value 1};
+      \node[font=\tiny, below] at (1.07,0) {value 2};
+      \node[font=\scriptsize, anchor=west, align=left] at (1.6,0.35) {probability\\of each value};
+    \end{scope}
+    % output 2: mean and variance of the KPI
+    \begin{scope}[shift={($(m2.east)+(0.9,-0.35)$)}]
+      \draw[Darkcandyapplered, thick, fill=Darkcandyapplered!15] plot[domain=-1.2:1.2, smooth, samples=40]
+        ({\x*0.6+0.6}, {0.7*exp(-2*\x*\x)});
+      \draw[black, dashed] (0.6,0) -- (0.6,0.78);
+      \draw[<->, >={Stealth[length=1.2mm]}] (0.3,0.42) -- (0.9,0.42);
+      \draw (-0.1,0) -- (1.3,0);
+      \node[font=\scriptsize, anchor=west, align=left] at (1.6,0.35) {mean and\\variance};
+    \end{scope}
+    \draw[->] (m1.east) -- ++(0.75,0);
+    \draw[->] (m2.east) -- ++(0.75,0);
+  \end{tikzpicture}
+
   \begin{itemize}
-    \item Candidate and baseline are estimated by the same members from the same prefix, so the two estimates are
-      \hl{dependent}. The comparison is made on the paired differences
-      \[
-        d_m = v_m(x_C) - v_m(x_B), \qquad
-        \hat{\sigma}_d^{2} = \hat{\sigma}_C^{2} + \hat{\sigma}_B^{2} - 2\, \widehat{\mathrm{Cov}}(C, B),
-      \]
-      whose variance removes the error that the two estimates share.
-    \item The mean $\bar{d}$ and the variance $\hat{\sigma}_d^{2}$ come from only $M$ members, so a new
-      difference follows a \hl{Student's $t$} with $M - 1$ degrees of freedom:
-  \end{itemize}
-  \begin{block}{}
-    \[
-      p_j(C) = \mathcal{T}_{M-1}\!\left( \frac{\bar{d}}{\hat{\sigma}_d \sqrt{1 + 1/M}} \right)
-      \qquad (1 - \mathcal{T}_{M-1} \text{ for a KPI to minimize})
-    \]
-  \end{block}
-  \begin{itemize}
-    \item Classifier: only the spread of the members (\emph{epistemic} uncertainty). Regressor: the calibrated
-      \emph{aleatoric} variance of both inputs is added.
+    \setlength{\itemsep}{4pt}
+    \item A \hl{separate model for each KPI}, trained offline and used online: the KPIs are never combined, so
+      \hl{no weights} are needed.
+    \item Each model outputs a \hl{distribution} of its KPI: a probability for each value (categorical KPI), or a
+      mean and a variance (continuous KPI).
+    \item The \hl{mean} of this distribution is the \hl{estimated value} of the KPI (for a KPI with two values, the
+      probability of one of them).
   \end{itemize}
 \end{frame}
 
-\begin{frame}{Online Phase: Filter, Pareto Front and Selection}
+\begin{frame}{One Model per KPI: Ensemble of $M$ Members}
+  \small
+  \centering
+  \vspace{0.3mm}
+  \begin{tikzpicture}[>={Stealth[length=2mm]}]
+    \begin{scope}
+      \foreach \m in {-0.12,-0.05,0.0,0.06,0.12}
+        \draw[Darkcandyapplered, thick] plot[domain=-1.6:1.6, smooth, samples=40] ({\x+\m}, {0.9*exp(-3*\x*\x)});
+      \draw (-2.0,0) -- (2.0,0);
+      \node[font=\scriptsize, align=center] at (0,-0.5) {the members agree:\\\hl{small} spread};
+    \end{scope}
+    \begin{scope}[xshift=6.0cm]
+      \foreach \m in {-1.0,-0.45,0.0,0.5,1.1}
+        \draw[Darkcandyapplered, thick] plot[domain=-1.6:1.6, smooth, samples=40] ({\x+\m}, {0.9*exp(-3*\x*\x)});
+      \draw (-2.8,0) -- (2.8,0);
+      \node[font=\scriptsize, align=center] at (0,-0.5) {the members disagree:\\\hl{large} spread};
+    \end{scope}
+  \end{tikzpicture}
+
+  \begin{itemize}
+    \setlength{\itemsep}{4pt}
+    \item Each model is used as a \hl{virtual ensemble} of $M$ members: the same boosted model, stopped at $M$
+      different numbers of trees, with no extra training.
+    \item Each member gives its own estimate: when they \hl{disagree}, the model knows little about that input.
+    \item The spread is first \hl{calibrated}, and only then used online to compute the \hl{probability} that a
+      step improves a KPI.
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{Calibration}
+  \small
+  \centering
+  % Illustrative values. Categorical KPI: the estimated probability of a step, 0.95 before and 0.80 after calibration,
+  % against 8 positive cases out of 10 similar ones. Continuous KPI: the improvement of a step, Normal with mean 0.5;
+  % sd 0.26 before (probability of improving 0.97), sd 0.96 after (0.70).
+  \begin{tikzpicture}[>={Stealth[length=2mm]}]
+    % categorical KPI: the estimate itself is a probability
+    \begin{scope}
+      \node[font=\scriptsize\bfseries] at (2,2.25) {categorical KPI: the estimate};
+      \draw (0,1.2) -- (4,1.2);
+      \foreach \x/\l in {0/0, 2/0.5, 4/1} {\draw (\x,1.15) -- (\x,1.25); \node[font=\tiny, below] at (\x,1.15) {\l};}
+      \fill[gray!80!black] (3.8,1.2) circle (2.6pt);
+      \node[font=\tiny, gray!70!black, above] at (3.8,1.28) {before: 0.95};
+      \fill[Darkcandyapplered] (3.2,1.2) circle (2.6pt);
+      \node[font=\tiny, text=Darkcandyapplered, below] at (3.2,1.12) {after: 0.80};
+      \node[font=\tiny, anchor=west] at (-0.05,1.62) {estimated probability};
+      \foreach \i in {0,...,7} \fill[Darkcandyapplered] (0.2+0.4*\i,0.25) circle (3pt);
+      \foreach \i in {8,9} \draw[gray, thick] (0.2+0.4*\i,0.25) circle (3pt);
+      \node[font=\tiny] at (2,-0.12) {similar cases: 8 out of 10 positive};
+    \end{scope}
+    % continuous KPI: the spread gives the probability of improving
+    \begin{scope}[xshift=8.0cm, x=0.8cm, y=0.95cm]
+      \node[font=\scriptsize\bfseries] at (0.5,2.37) {continuous KPI: the probability of improving};
+      \fill[Darkcandyapplered!20] (0,0) -- plot[domain=0:3.4, smooth, samples=40]
+        ({\x}, {exp(-((\x-0.5)^2)/(2*0.96^2))/(0.96*sqrt(2*pi))}) -- (3.4,0) -- cycle;
+      \draw[Darkcandyapplered, thick] plot[domain=-2.4:3.4, smooth, samples=60]
+        ({\x}, {exp(-((\x-0.5)^2)/(2*0.96^2))/(0.96*sqrt(2*pi))});
+      \draw[gray!80!black, thick] plot[domain=-0.4:1.4, smooth, samples=60]
+        ({\x}, {exp(-((\x-0.5)^2)/(2*0.26^2))/(0.26*sqrt(2*pi))});
+      \draw (-2.4,0) -- (3.4,0);
+      \draw[black, dashed] (0,0) -- (0,1.75);
+      \node[font=\tiny, below] at (0,0) {0};
+      \node[font=\tiny, below] at (0.5,-0.2) {improvement of the KPI with the step};
+      \node[font=\tiny, gray!70!black, anchor=west] at (0.95,1.4) {before: 0.97, too sure};
+      \node[font=\tiny, text=Darkcandyapplered, anchor=west] at (1.5,0.5) {after: 0.70};
+    \end{scope}
+  \end{tikzpicture}
+  \vspace{0.15cm}
+
+  \raggedright
+  \footnotesize
+  \begin{itemize}
+    \setlength{\itemsep}{3pt}
+    \item A model is \hl{calibrated} when its confidence matches reality: when it says 0.8, it is right about 8
+      times in 10.
+    \item The correction is fitted on cases \hl{not used for training}: less extreme probabilities, wider variances,
+      same order of the estimates.
+    \item \hl{Why}: in the online phase, these numbers decide which steps are recommended.
+  \end{itemize}
+\end{frame}
+
+
+\begin{frame}{Online Phase}
+  The input is only the \hl{prefix of a running case}.
+  \vspace{0.3cm}
   \begin{enumerate}
-    \item \hl{Confidence filter}: a candidate is kept if $p_j(C) > \gamma_j$ for \emph{at least one} KPI. A step
-      that improves one KPI and worsens another is still a valid option.
-    \item[]
-    \item \hl{Pareto front}: the kept candidates that no other kept candidate dominates on the estimated KPIs.
-    \item[]
-    \item \hl{Selection}: at most $K$ candidates, as spread out as possible along the front (max-min dispersion on
-      the KPIs rescaled to $[0, 1]$). These are the \hl{recommendations}.
+    \setlength{\itemsep}{6pt}
+    \item \hl{Exhaustive evaluation}: the models estimate every feasible next step, and how likely it is to improve
+      each KPI.
+    \item \hl{Confidence filter}: drop the steps that are unlikely to improve any KPI.
+    \item \hl{Pareto front}: keep the best trade-offs between the KPIs.
+    \item \hl{Selection rule}: return at most $K$ of them, as different as possible.
   \end{enumerate}
 \end{frame}
 
-\begin{frame}{The Candidates of One Running Case per Log}
-  \vfill
-  \centering
-  \includegraphics[width=\linewidth]{defense_images/pareto_examples_1x4.pdf}
-
-  \vspace{0.3cm}
-  {\small Every point is placed by the KPIs that the models estimate for it; the dotted lines mark the baseline.}
-  \vfill
+\begin{frame}{Exhaustive Evaluation: Baseline and Candidates}
+  \small
+  \begin{columns}[c]
+    \begin{column}{0.40\textwidth}
+      \begin{itemize}
+        \setlength{\itemsep}{5pt}
+        \item \hl{Baseline} $B$: the prefix \hl{with no next step}. The models estimate the KPIs of the case as it
+          is at the moment of the recommendation.
+        \item<2-> \hl{Candidate} $C$: the prefix \hl{plus one feasible next step}, from the feasibility
+          prescription module, placed by its estimated KPIs.
+      \end{itemize}
+    \end{column}
+    \begin{column}{0.58\textwidth}
+      \centering
+      \only<1>{\onlineplot{1}}%
+      \only<2>{\onlineplot{2}}%
+    \end{column}
+  \end{columns}
 \end{frame}
 
+\begin{frame}{Exhaustive Evaluation: Probability of Improving}
+  \small
+  \begin{itemize}
+    \setlength{\itemsep}{3pt}
+    \item For each KPI, the models give a distribution for the candidate and one for the baseline.
+    \item The probability that the candidate is \hl{better} depends on the sign of $d = C - B$: $P(d > 0)$ for KPI 1
+      (to maximize), $P(d < 0)$ for KPI 2 (to minimize).
+  \end{itemize}
+  \centering
+  \begin{tikzpicture}[declare function={gauss(\x,\m,\s)=exp(-((\x-\m)^2)/(2*\s^2))/(\s*sqrt(2*pi));}]
+    \begin{axis}[
+        name=left, width=6.6cm, height=3.6cm, axis lines=left, ytick=\empty, xmin=5, xmax=18, ymin=0, ymax=0.34,
+        xlabel={KPI 2 (to minimize)}, label style={font=\scriptsize}, tick label style={font=\scriptsize},
+        legend style={at={(0.7,0.9)}, anchor= north west, font=\tiny, draw=none, fill=none}, legend cell align=left]
+      \addplot[black, thick, domain=5:18, samples=80] {gauss(x,12,1.4)};
+      \addlegendentry{baseline $B$}
+      \addplot[Darkcandyapplered, thick, domain=5:18, samples=80] {gauss(x,10.5,1.4)};
+      \addlegendentry{candidate $C$}
+    \end{axis}
+    \begin{axis}[
+        at={(left.east)}, anchor=west, xshift=1.2cm,
+        width=6.6cm, height=3.6cm, axis lines=left, ytick=\empty, xmin=-6, xmax=4, ymin=0, ymax=0.34,
+        xlabel={difference $d = C - B$}, label style={font=\scriptsize}, tick label style={font=\scriptsize},
+        clip=false]
+      \addplot[name path=f, Darkcandyapplered, thick, domain=-6:4, samples=80] {gauss(x,-1.5,1.5)};
+      \path[name path=axis] (axis cs:-6,0) -- (axis cs:0,0);
+      \addplot[Darkcandyapplered!25] fill between[of=f and axis, soft clip={domain=-6:0}];
+      \draw[black, dashed] (axis cs:0,0) -- (axis cs:0,0.32);
+      \node[font=\scriptsize, text=Darkcandyapplered, anchor=west] at (axis cs:0.3,0.24) {$P(d<0) \approx 0.84$};
+    \end{axis}
+  \end{tikzpicture}
+\end{frame}
+
+\begin{frame}{Confidence Filter}
+  \small
+  \begin{columns}[c]
+    \begin{column}{0.40\textwidth}
+      \begin{itemize}
+        \setlength{\itemsep}{5pt}
+        \item A candidate is kept if, for \hl{at least one KPI}, its probability of improving on the baseline is
+          above a threshold $\gamma$.
+        \item One KPI is enough: a step that improves one KPI and worsens the other is still a \hl{valid
+          option}.
+      \end{itemize}
+    \end{column}
+    \begin{column}{0.58\textwidth}
+      \centering
+      \onlineplot{3}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+\begin{frame}{Pareto Front}
+  \small
+  \begin{columns}[c]
+    \begin{column}{0.40\textwidth}
+      \begin{itemize}
+        \setlength{\itemsep}{5pt}
+        \item A candidate is \hl{dominated} if another one is at least as good on both KPIs and better on one:
+          nobody would choose it.
+        \item The \hl{Pareto front} is the set of the candidates that are not dominated.
+        \item Along the front, one KPI improves only if the other gets worse: the user chooses the trade-off,
+          \hl{without weights}.
+      \end{itemize}
+    \end{column}
+    \begin{column}{0.58\textwidth}
+      \centering
+      \onlineplot{4}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+\begin{frame}{Selection Rule: $K$ Recommended Next Steps}
+  \small
+  \begin{columns}[c]
+    \begin{column}{0.40\textwidth}
+      \begin{itemize}
+        \setlength{\itemsep}{5pt}
+        \item The front can contain many points, some very close to each other.
+        \item We return at most $K$ of them, \hl{as spread out as possible} along the front (max-min dispersion).
+        \item These are the \hl{recommendations}: clearly different trade-offs.
+      \end{itemize}
+    \end{column}
+    \begin{column}{0.58\textwidth}
+      \centering
+      \onlineplot{5}
+    \end{column}
+  \end{columns}
+\end{frame}
 % =====================================================================================================================
 \section{Evaluation}
 
+% box of a research question: light background, thick red bar on the left, no hyphenation
+\newcommand{\rqbox}[2]{%
+  \begin{tikzpicture}
+    \node[fill=Darkcandyapplered!7, text width=5.8cm, minimum height=2.3cm, inner sep=10pt, align=left,
+          execute at begin node={\hyphenpenalty=10000\exhyphenpenalty=10000}] (q)
+      {{\Large\hl{#1}}\\[4pt]\textbf{#2}};
+    \fill[Darkcandyapplered] (q.north west) rectangle ([xshift=5pt]q.south west);
+  \end{tikzpicture}}
+
 \begin{frame}{Research Questions}
-  \begin{description}[RQ1]
-    \item[RQ1] How often do recommendations lead to actual improvements in one or more KPIs?
-      \vspace{0.3cm}
-    \item[RQ2] To what extent do the recommendations improve the KPIs of a running case?
-  \end{description}
-  \vspace{0.4cm}
-  \begin{itemize}
-    \item RQ1 concerns the \hl{direction} of the effects: does an expected improvement occur?
-    \item RQ2 concerns their \hl{size}: how much do the KPIs improve when the recommendations are followed?
-    \item Both are answered in simulation, for the outcome, for the remaining time and for both KPIs together.
-  \end{itemize}
+  \begin{columns}[T]
+    \begin{column}{0.47\textwidth}
+      \centering
+      \rqbox{RQ1}{How often do recommendations lead to actual improvements in one or more KPIs?}
+      \raggedright
+      \begin{itemize}
+        \item It concerns the \hl{direction} of the effects: does an expected improvement really occur?
+      \end{itemize}
+    \end{column}
+    \begin{column}{0.47\textwidth}
+      \centering
+      \rqbox{RQ2}{What is the extent of the observed improvement on the different KPIs?}
+      \raggedright
+      \begin{itemize}
+        \item It concerns their \hl{size}: how much do the KPIs improve when the recommendations are followed?
+      \end{itemize}
+    \end{column}
+  \end{columns}
 \end{frame}
 
 \begin{frame}{Case Studies and KPIs}
@@ -218,10 +717,10 @@
   \begin{itemize}
     \item \hl{Four} real-life logs, the same as Le et al.: three of \hl{loan applications} (BPIC2012, bpi17-before,
       bpi17-after) and one of \hl{bank account closure} (BAC).
-    \item Two KPIs: the \hl{outcome} of the case, positive or negative (to maximize), and its \hl{remaining time}
-      (to minimize).
-    \item Temporal split at $t_{\mathrm{split}}$, when 80\% of the cases are completed: training on the completed
-      cases, recommendations on the running ones ($\Lrun$).
+    \item Two KPIs: the \hl{outcome}, positive or negative (to maximize), and the \hl{remaining time} (to
+      minimize).
+    \item Temporal split when 80\% of the cases are completed: training on the completed cases, recommendations
+      on the running ones ($\Lrun$).
   \end{itemize}
   \vspace{0.2cm}
   \centering
@@ -237,25 +736,36 @@
   \end{tabular}
 \end{frame}
 
-\begin{frame}{A Simulator as the Ground Truth}
-  \small
+\begin{frame}{Business Process Simulation as the Ground Truth}
+  \footnotesize
   \begin{columns}[c]
-    \begin{column}{0.50\textwidth}
+    \begin{column}{0.47\textwidth}
       \begin{itemize}
-        \item The logs contain only finished cases: the effect of a recommendation cannot be observed in them.
-        \item A simulator discovered from each log (fitness-one Petri net, ProSiT simulation model) continues every
-          running case:
-          \begin{itemize}
-            \item 10 \hl{baseline runs}, without a recommendation;
-            \item 10 \hl{recommendation runs} for each recommended step.
-          \end{itemize}
-        \item The baseline runs reproduce the real logs: positive share within 2.6--7.2 points, mean duration within
-          1.3--2.3 days.
+        \setlength{\itemsep}{4pt}
+        \item A log shows only \hl{one continuation} per case: the effect of a recommendation is never observed.
+        \item We run an \hl{A/B test} in a \hl{simulator} discovered from each log: the same running case with and
+          without the recommendation.
+        \item The runs without recommendation simulate the \hl{as-is} process, the natural course of the cases, so
+          they should \hl{resemble the real log}: positive share within 2.6--7.2 points, mean duration within
+          1.4--2.4 days.
       \end{itemize}
     \end{column}
-    \begin{column}{0.48\textwidth}
+    \begin{column}{0.51\textwidth}
       \centering
-      \includegraphics[width=\linewidth]{defense_images/evaluation_diagram_v2.png}
+      \begin{tikzpicture}[
+          bx/.style={draw, rounded corners, align=center, font=\scriptsize, minimum height=0.85cm},
+          >={Stealth[length=2mm]}]
+        \node[bx, fill=gray!15, text width=2.4cm] (c) {running case (prefix)};
+        \node[bx, below=0.45cm of c, text width=2.4cm, draw=Darkcandyapplered, thick] (s) {simulator};
+        \node[bx, below=0.6cm of s, xshift=-1.6cm, text width=2.8cm] (a) {\textbf{A}: 10 runs\\without \\
+          recommendation};
+        \node[bx, below=0.6cm of s, xshift=1.6cm, text width=2.8cm, fill=Darkcandyapplered!10] (b) {\textbf{B}: 10
+          runs\\recommended step first};
+        \node[bx, below=2.0cm of s, text width=5.6cm] (k) {compare the KPIs of A and B:\\does the recommendation
+          improve the case?};
+        \draw[->] (c) -- (s); \draw[->] (s) -- (a); \draw[->] (s) -- (b);
+        \draw[->] (a) -- (a |- k.north); \draw[->] (b) -- (b |- k.north);
+      \end{tikzpicture}
     \end{column}
   \end{columns}
 \end{frame}
@@ -263,104 +773,79 @@
 % =====================================================================================================================
 \section{Results}
 
-\begin{frame}{RQ1: Are the Expected Improvements Real?}
-  \footnotesize
-  \hl{Every recommendation} returned for the running cases counts: a case with several recommendations contributes
-  each of them. For each KPI, a recommendation expected to improve it is \hl{effective} if the simulation confirms the
-  improvement; the table gives the share of effective recommendations.
-  \vspace{0.1cm}
-  \begin{columns}[c]
-    \begin{column}{0.52\textwidth}
-      \footnotesize
-      \setlength{\tabcolsep}{3pt}
-      \begin{tabular}{l rrr rrr}
-        \toprule
-         & \multicolumn{3}{c}{Expected (\%)} & \multicolumn{3}{c}{Effective (\%)} \\
-        \cmidrule(lr){2-4} \cmidrule(lr){5-7}
-        Log & Out. & Time & Both & Out. & Time & Both \\
-        \midrule
-        BAC          & 81.9 & 74.5 & 56.8 & 54.5 & 56.7 & 34.7 \\
-        BPIC2012     & 61.9 & 85.2 & 50.2 & 81.0 & 76.2 & 60.3 \\
-        bpi17-before & 90.3 & 95.4 & 85.7 & 77.6 & 77.0 & 63.6 \\
-        bpi17-after  & 76.7 & 93.8 & 70.6 & 69.0 & 69.7 & 56.4 \\
-        \bottomrule
-      \end{tabular}
+% table of RQ1, shown on two slides: first with the meaning of the columns, then with the answer
+\newcommand{\rqonetable}{%
+  \renewcommand{\arraystretch}{1.1}%
+  \setlength{\tabcolsep}{4pt}%
+  \begin{tabular}{l r *{6}{>{\raggedleft\arraybackslash}p{1.32cm}}}
+    \toprule
+     & & \multicolumn{3}{c}{\hl{Expected to improve (\%)}} & \multicolumn{3}{c}{\hl{Effective recommendations (\%)}} \\
+    \cmidrule(lr){3-5} \cmidrule(lr){6-8}
+    Log & Recomm. & Outcome & Time & Both & Outcome & Time & Both \\
+    \midrule
+    BPIC2012     &    978 & 61.9 & 85.2 & 50.2 & 81.0 & 76.2 & 60.3 \\
+    bpi17-before & 1\,436 & 90.3 & 95.4 & 85.7 & 77.6 & 77.0 & 63.6 \\
+    bpi17-after  & 2\,345 & 76.7 & 93.8 & 70.6 & 69.0 & 69.7 & 56.4 \\
+    BAC          & 2\,293 & 81.9 & 74.5 & 56.8 & 54.5 & 56.7 & 34.7 \\
+    \bottomrule
+  \end{tabular}%
+}
 
-      \vspace{0.1cm}
-      {\scriptsize Expected: share of the recommendations that the method expects to improve the KPI (2\,293,
-      978, 1\,436 and 2\,345 recommendations). Effective: share of them confirmed by the simulation.}
-    \end{column}
-    \begin{column}{0.45\textwidth}
-      \begin{itemize}
-        \item An expected improvement occurs for \hl{54.5\% to 81.0\%} of the recommendations.
-        \item BPIC2012 and bpi17-before: \hl{76.2\% to 81.0\%} on the two KPIs.
-        \item The errors are expected improvements that do not occur: they make the user act on a case for
-          nothing.
-        \item \emph{Both} has the fewest effective recommendations: both KPIs must improve in simulation.
-      \end{itemize}
-    \end{column}
-  \end{columns}
+\begin{frame}{RQ1: How Often Do Recommendations Lead to Actual Improvements?}
+  \small
+  \centering
+  \rqonetable
+
+  \vspace{0.4cm}
+  \raggedright
+  \begin{itemize}
+    \setlength{\itemsep}{4pt}
+    \item \hl{Expected to improve}: share of the recommendations that the models expect to improve at least the
+      outcome, at least the time, or both KPIs.
+    \item \hl{Effective recommendations}: share of these for which the simulation confirms the improvement.
+  \end{itemize}
 \end{frame}
 
-\begin{frame}{RQ1: Where Fewer Recommendations Are Effective}
-  \footnotesize
-  \begin{columns}[T]
-    \begin{column}{0.50\textwidth}
-      \begin{block}{BAC}
-        \begin{itemize}
-          \item In \hl{59.0\%} of the recommendations, all ten baseline runs take the recommended activity next
-            (loan logs: at most 3.3\%): with and without the step, the case goes on in the same way.
-          \item Any difference between the estimates counts as an expected improvement: 53.4\%
-            (outcome) and 46.5\% (time) of these recommendations are effective.
-          \item After $t_{\mathrm{split}}$ there is \hl{little choice} of the next step.
-          \item At least 5\% shorter expected: \hl{77.9\%} effective.
-        \end{itemize}
-      \end{block}
-    \end{column}
-    \begin{column}{0.46\textwidth}
-      \begin{block}{bpi17-after}
-        \begin{itemize}
-          \item Effective: 69.0\% (outcome) and 69.7\% (time).
-          \item Outcome: \hl{81.0\%} when a gain of at least 10 points is expected.
-          \item Time: lowered by \texttt{A\_Cancelled}, given close to the end of the case; the case becomes
-            shorter for only 45.1\% of them.
-          \item Without them: \hl{75.1\%}.
-        \end{itemize}
-      \end{block}
-    \end{column}
-  \end{columns}
+\begin{frame}{RQ1: How Often Do Recommendations Lead to Actual Improvements?}
+  \small
+  \centering
+  \rqonetable
+
+  \raggedright
+  \begin{block}{Answer}
+    \footnotesize
+    \begin{itemize}
+      \setlength{\itemsep}{1pt}
+      \item In the loan logs, \hl{69.0\% to 81.0\%} of the expected improvements on a KPI occur.
+      \item When \hl{both} KPIs are expected to improve, both improve in \hl{56.4\% to 63.6\%} of the cases: less
+        often, since two improvements must occur at once.
+      \item In BAC only about one in two expected improvements on a KPI occurs, and 34.7\% on both.
+    \end{itemize}
+  \end{block}
 \end{frame}
 
-\begin{frame}{RQ2: How Large Are the Improvements?}
+\begin{frame}{RQ2: What Is the Extent of the Observed Improvement?}
   \small
   \begin{columns}[c]
-    \begin{column}{0.42\textwidth}
-      $\mathcal{C}$: the recommendations estimated to improve the KPI of the column; $\mathcal{C}_{\sigma_{(k)}}$:
-      those of the prefix $\sigma_{(k)}$; $N_{\mathcal{C}}$: the number of prefixes with at least one.
-      Gains over the baseline $B$: $\Delta_o(C) = \bar{O}^C - \bar{O}^B$ (pp), $\Delta_t(C) = \bar{T}^B - \bar{T}^C$ (days).
-      \vspace{-4pt}
-      \[
-        \mathbb{E}_{\mathcal{C}}[\Delta] = \frac{1}{N_{\mathcal{C}}}
-        \sum_{\mathcal{C}_{\sigma_{(k)}} \neq \varnothing} \frac{1}{\lvert \mathcal{C}_{\sigma_{(k)}} \rvert}
-        \sum_{C \in \mathcal{C}_{\sigma_{(k)}}} \Delta(C)
-      \]
-      With $N_{\mathrm{all}}$ the prefixes with a recommendation (one per case),
-      Share of total cases $= 100 \cdot N_{\mathcal{C}} / N_{\mathrm{all}}$.
+    \begin{column}{0.43\textwidth}
+      \footnotesize
+      For each column, the recommendations expected to improve its KPI, measured in simulation:
+      \begin{itemize}
+        \item \hl{Outcome gain}: share of positive runs with the recommendation minus without (pp).
+        \item \hl{Time reduction}: mean remaining time without the recommendation minus with (days).
+        \item \hl{Share of total cases}: cases with at least one such recommendation.
+      \end{itemize}
     \end{column}
-    \begin{column}{0.56\textwidth}
+    \begin{column}{0.60\textwidth}
       \centering
       \scriptsize
       \setlength{\tabcolsep}{2.5pt}
       \renewcommand{\arraystretch}{0.9}
       \begin{tabular}{ll rrr}
         \toprule
-         & & \multicolumn{3}{c}{Estimated to improve} \\
+         & & \multicolumn{3}{c}{\hl{Expected to improve}} \\
         \cmidrule(lr){3-5}
         Log & Quantity & Outcome & Time & Both \\
-        \midrule
-        BAC          & Outcome gain (pp)         &  1.3 &    1.4 &  1.2 \\
-                     & Time reduction (days)     & 0.08 &   1.23 & 0.34 \\
-                     & Share of total cases (\%) & 93.3 &   81.9 & 68.0 \\
         \midrule
         BPIC2012     & Outcome gain (pp)         & 22.4 & $-1.0$ & 24.7 \\
                      & Time reduction (days)     & 1.43 &   3.35 & 2.82 \\
@@ -373,35 +858,42 @@
         bpi17-after  & Outcome gain (pp)         & 16.8 &    3.7 & 18.0 \\
                      & Time reduction (days)     & 3.03 &   3.24 & 3.32 \\
                      & Share of total cases (\%) & 99.2 &   97.3 & 92.1 \\
+        \midrule
+        BAC          & Outcome gain (pp)         &  1.3 &    1.4 & 1.2 \\
+                     & Time reduction (days)     & 0.08 &   1.23 & 0.34 \\
+                     & Share of total cases (\%) & 93.3 &   81.9 & 68.0 \\
         \bottomrule
       \end{tabular}
     \end{column}
   \end{columns}
 \end{frame}
 
-\begin{frame}{RQ2: Reading the Table}
+\begin{frame}{RQ2: What Is the Extent of the Observed Improvement?}
   \footnotesize
   \begin{columns}[T]
     \begin{column}{0.48\textwidth}
       \begin{block}{What we expect}
+        \begin{minipage}[t][\readblockheight][t]{\linewidth}
         \begin{itemize}
           \item \emph{Outcome} column: a larger outcome gain than the \emph{Time} column.
           \item \emph{Time} column: a larger time reduction than the \emph{Outcome} column.
-          \item \emph{Both} column: the largest gains on both KPIs, over fewer cases.
-          \item The means include the recommendations whose improvement does not occur, with a gain of zero or
-            less, so they lower the mean.
+          \item \emph{Both} column: large gains on both KPIs, over fewer cases.
+          \item The means also include the improvements that do not occur, which lower them.
         \end{itemize}
+        \end{minipage}
       \end{block}
     \end{column}
     \begin{column}{0.48\textwidth}
-      \begin{block}{What we observe}
+      \begin{block}{Answer: What we observe}
+        \begin{minipage}[t][\readblockheight][t]{\linewidth}
         \begin{itemize}
           \item Loan logs: \hl{+16.8 to +22.4 pp} on the outcome and \hl{3.24 to 3.90 days} shorter cases, in at
             least 97.3\% of the cases.
-          \item \emph{Both}: the largest outcome gain in the loan logs, over 81.2\% to 93.8\% of the cases.
-          \item BPIC2012: the KPIs move apart, and the \emph{Time} column lowers the outcome by 1.0 point.
+          \item \hl{Both}: \hl{+18.0 to +24.7 pp} and \hl{2.82 to 4.12 days} \hl{at once}, over 81.2\% to 93.8\%
+            of the cases.
           \item BAC: 1.3 pp and 1.23 days, since most of its recommendations do not change the case.
         \end{itemize}
+        \end{minipage}
       \end{block}
     \end{column}
   \end{columns}
@@ -410,45 +902,286 @@
 % =====================================================================================================================
 \section{Conclusion}
 
-\begin{frame}{Limitations and Future Work}
-  \small
-  \begin{itemize}
-    \item \textbf{Test set.} The running cases are cut at a single instant, $t_{\mathrm{split}}$; a test set
-      with prefixes of different lengths would cover the whole course of a case.
-    \item \textbf{Simulation.} Repeating the evaluation with other simulators would add evidence of the
-      effectiveness and robustness of the method.
-    \item \textbf{Encoding.} The activity-frequency encoding is simple and often adequate; other encodings could
-      be tested to see whether they improve the estimates.
-    \item \textbf{Causality.} The method assumes the log is complete, i.e.\ that it records every reason why an
-      activity was performed, which a real log never does. A synthetic environment such as SimBank would allow
-      causal methods to be applied and checked.
-    \item \textbf{Inter-case effects.} Each case is recommended on its own: the method ignores that the
-      resources are shared and may be busy with other cases.
-  \end{itemize}
-\end{frame}
-
 \begin{frame}{Conclusion}
   \small
   \begin{itemize}
-    \item A next-step recommender for several KPIs that does \hl{not} ask for weights in advance: a calibrated
-      ensemble per KPI, a confidence filter against the baseline, a few alternatives from the Pareto front.
-    \item \textbf{RQ1}: the expected improvement occurs for 54.5\% to 81.0\% of the recommendations, and for at
-      least 69.0\% of them in the loan logs.
-    \item \textbf{RQ2}: in the loan logs, +16.8 to +22.4 points on the outcome and 3.24 to 3.90 days shorter
-      cases, over at least 97.3\% of the cases; small gains in BAC.
-    \item Both questions have a positive answer in simulation, more reliably where the step changes the course of
-      the case.
+    \item A next-step recommender for several KPIs that does \hl{not ask for weights}: a calibrated ensemble per
+      KPI, a confidence filter against the baseline, a few alternatives from the \hl{Pareto front}.
+    \item \textbf{RQ1}: the expected improvement occurs for 54.5\% to 81.0\% of the recommendations, \hl{at least
+      69.0\%} in the loan logs; on both KPIs at once, \hl{56.4\% to 63.6\%} in the loan logs.
+    \item \textbf{RQ2}: in the loan logs, \hl{+16.8 to +22.4 points} on the outcome and \hl{3.24 to 3.90 days}
+      shorter cases; small gains in BAC.
+    \item Both questions have a \hl{positive answer} in simulation, more reliably where the step changes the
+      course of the case.
   \end{itemize}
-  \vspace{0.3cm}
+
   \begin{block}{}
-    The choice of the trade-off stays with the person who knows the process. The method adds a short list of
-    options, each with a measure of how far it can be trusted.
+    The choice of the trade-off stays with the person who knows the process; the method adds a \hl{short list of
+    options}, each with a measure of how far it can be trusted.
   \end{block}
 \end{frame}
 
-\begin{frame}[plain,c]
+\begin{frame}{Future Work}
+  \begin{itemize}
+    \setlength{\itemsep}{10pt}
+    \item \hl{Decision rule}: today \textbf{any positive difference} counts as an improvement $\rightarrow$ require
+      a \textbf{minimum improvement}, relative to the KPI.
+    \item \hl{Encodings}: the current one \textbf{loses the order} of the events $\rightarrow$ encodings, or
+      \textbf{sequence models}, that keep it.
+    \item \hl{Extending to other event logs}: in these logs a case gets \textbf{1.23 to 1.63
+      recommendations} on average $\rightarrow$ processes with \textbf{more decision points}, where more
+      alternatives reach the user.
+  \end{itemize}
+\end{frame}
+
+\begin{frame}[c]
   \centering
-  {\color{Darkcandyapplered}\Huge\textbf{Thank you}}
+  {\color{Darkcandyapplered}\Huge\textbf{Thank you}\par}
+  \vspace{0.3cm}
+  {\color{Darkcandyapplered}\LARGE\textbf{for your attention}\par}
+\end{frame}
+
+% =====================================================================================================================
+% Extra slides, after "Thank you", for the questions. Which ones to keep is still to be decided.
+\appendix
+\section{Extra}
+
+\begin{frame}{Extra: Prefix Training Set}
+  \small
+  Every completed case is cut after each of its events: \hl{one prefix per event}, paired with the next step that
+  followed it and with the KPI values that the case reached. A copy of each prefix \hl{without the next step} lets the
+  models also estimate the KPIs when no next step is given.
+  \vspace{0.1cm}
+
+  \centering
+  \scriptsize
+  \begin{tabular}{l l l}
+    \toprule
+    Prefix of the case $\langle a,b,c,d\rangle$ & Next step & Copy without the next step \\
+    \midrule
+    $\langle a\rangle$       & $(b, r_2)$ & $(\varnothing, \varnothing)$ \\
+    $\langle a,b\rangle$     & $(c, r_3)$ & $(\varnothing, \varnothing)$ \\
+    $\langle a,b,c\rangle$   & $(d, r_2)$ & $(\varnothing, \varnothing)$ \\
+    $\langle a,b,c,d\rangle$ & end of the case & $(\varnothing, \varnothing)$ \\
+    \bottomrule
+  \end{tabular}
+
+  \vspace{0.2cm}
+  \resizebox{0.88\linewidth}{!}{%
+  \begin{tikzpicture}[
+      box/.style={draw, rounded corners=2pt, align=center, minimum height=2cm,
+                  text width=1.95cm, font=\scriptsize, inner sep=2pt},
+      node distance=0.1cm]
+    \node[box, fill=gray!15] (cur) {\textbf{Last event}\\activity and\\resource of $e_k$,\\weekday};
+    \node[box, fill=gray!15, right=of cur] (hist) {\textbf{Prefix history}\\one counter per\\activity};
+    \node[box, fill=gray!15, right=of hist] (time) {\textbf{Time}\\since start,\\since previous\\event, duration\\of $e_k$};
+    \node[box, fill=gray!15, right=of time] (attr) {\textbf{Attributes}\\case and event\\attributes\\of the log};
+    \node[box, fill=Darkcandyapplered!15, right=0.3cm of attr, text width=2.1cm] (next) {\textbf{Next step}\\$(a_{k+1}, r_{k+1})$\\or $(\varnothing, \varnothing)$};
+    \node[box, fill=Darkcandyapplered!75, text=white, right=0.5cm of next, text width=1.9cm] (y) {\textbf{Targets}\\outcome\\remaining time};
+    \draw[-{Latex}] (next) -- (y);
+    \draw[decorate,decoration={brace,amplitude=5pt,mirror}]
+      ([yshift=-3pt]cur.south west) -- ([yshift=-3pt]attr.south east)
+      node[midway,below=6pt,font=\scriptsize] {encoded prefix: a vector of fixed length, whatever the length of the prefix};
+  \end{tikzpicture}}
+\end{frame}
+
+\begin{frame}{Extra: Models and Uncertainty}
+  \begin{itemize}
+    \item \textbf{One model per KPI} (CatBoost): a classifier for a KPI with two values, a probabilistic regressor
+      (mean and variance) for a KPI with continuous values. No weights are needed.
+    \item[]
+    \item \textbf{Uncertainty.} Each model is used as a \hl{virtual ensemble} of $M$ members: the truncations of
+      one boosted model, each giving its own estimate.
+    \item[]
+    \item \textbf{Calibration.} Each model is calibrated with a single scaling factor, fitted on a validation set by
+      minimizing the negative log-likelihood and kept for the final model.
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{Extra: Candidates and Baseline}
+  \small
+  Given the prefix $x$ of a running case:
+  \begin{itemize}
+    \item every feasible next step $(a, r)$ is a \hl{candidate} $C$, with input $x_C = (x, a, r)$;
+    \item the \hl{baseline} $B$ is the same prefix with no next step, $x_B = (x, \varnothing, \varnothing)$: the
+      case continues as similar cases usually did.
+  \end{itemize}
+  For one KPI, member $m$ of the ensemble gives a value to each input:
+  \[
+    v_m(x_C), \; v_m(x_B), \qquad m = 1, \dots, M,
+  \]
+  where $v_m(x)$ is the estimate of member $m$ for the input $x$: the calibrated logit for a classifier, the mean
+  for a regressor.
+  \vspace{0.1cm}
+  \begin{block}{Three words}
+    \textbf{Next step}: a pair $(a, r)$. \quad \textbf{Candidate}: a feasible next step of the prefix. \quad
+    \textbf{Recommendation}: a candidate that the method returns.
+  \end{block}
+\end{frame}
+
+\begin{frame}{Extra: Probability of Improving on the Baseline}
+  \footnotesize
+  For a KPI to maximize, we want the probability that the candidate is estimated above the baseline:
+  \[
+    p_j(C) = P\bigl(v(x_C) > v(x_B)\bigr) = P\bigl(v(x_C) - v(x_B) > 0\bigr) = P(d > 0).
+  \]
+  \vspace{-0.3cm}
+  \begin{itemize}
+    \setlength{\itemsep}{3pt}
+    \item Candidate and baseline are \hl{not independent}: the same members estimate both, from the same prefix, so a
+      member that overestimates one tends to overestimate the other.
+    \item So we compare them member by member, on the \hl{paired differences} $d_m = v_m(x_C) - v_m(x_B)$,
+      $m = 1, \dots, M$:
+      \[
+        \bar{d} = \frac{1}{M} \sum_{m=1}^{M} d_m, \qquad
+        \hat{\sigma}_d^{2} = \frac{1}{M-1} \sum_{m=1}^{M} \bigl( d_m - \bar{d} \bigr)^{2}
+        = \hat{\sigma}_C^{2} + \hat{\sigma}_B^{2} - 2\, \widehat{\mathrm{Cov}}(C, B).
+      \]
+    \item The covariance is \hl{already inside} the variance of the differences: the error the two estimates share
+      cancels out, instead of being counted twice as if they were independent.
+    \item Classifier: $v_m$ is the calibrated logit, and only the spread of the members (\emph{epistemic}) is used.
+      Regressor: $v_m$ is the mean, and the average \emph{aleatoric} variance of both inputs is added, then rescaled
+      by the calibration factor $s^2$.
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{Extra: Why a Student's $t$}
+  \footnotesize
+  \setlength{\abovedisplayskip}{2pt}\setlength{\belowdisplayskip}{2pt}
+  \begin{itemize}
+    \setlength{\itemsep}{1pt}
+    \item \hl{Assumption}: the $d_m$ come from a Normal with unknown mean and variance. With $M$ members only these
+      two can be estimated reliably, and the Normal adds no other assumption (maximum entropy), as when the ensemble
+      is summarized by its mean and variance.
+    \item $p_j(C)$: probability that a \hl{new draw} $d$ falls on the right side of zero. Around the estimate
+      $\bar{d}$ it varies with $\sigma^2$ (spread of the draws) $+\ \sigma^2/M$ (uncertainty of $\bar{d}$)
+      $= \sigma^2 (1 + 1/M)$.
+    \item $\sigma$ is replaced by $\hat{\sigma}_d$, computed around $\bar{d}$ instead of the true mean: $M - 1$
+      \hl{degrees of freedom}. A Normal with an estimated variance becomes a Student's $t$:
+  \end{itemize}
+  \begin{block}{}
+    \[
+      p_j(C) = P(d > 0) = \mathcal{T}_{M-1}\!\left( \frac{\bar{d}}{\hat{\sigma}_d \sqrt{1 + 1/M}} \right)
+      \qquad \text{(KPI to minimize: } P(d < 0) = 1 - \mathcal{T}_{M-1}(\cdot)\text{)}
+    \]
+  \end{block}
+  \begin{itemize}
+    \setlength{\itemsep}{1pt}
+    \item As $M$ grows, the $t$ tends to the Normal and $\sqrt{1 + 1/M}$ to one: with $M = 50$ they almost coincide;
+      the $t$ protects the models with fewer members.
+    \item With $\gamma = 0.5$, $p_j(C) > 0.5$ exactly when $\bar{d}$ is on the right side of zero: the filter only
+      needs a \hl{symmetric} distribution, not the Normal itself.
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{Extra: The Candidates of One Running Case per Log}
+  \vfill
+  \centering
+  \includegraphics[width=\linewidth]{defense_images/pareto_examples_1x4.pdf}
+
+  \vspace{0.3cm}
+  {\small Every point is placed by the KPIs that the models estimate for it; the dotted lines mark the baseline.}
+  \vfill
+\end{frame}
+
+\begin{frame}{Extra: Selection Rule as Max-Min Dispersion}
+  \footnotesize
+  \setlength{\abovedisplayskip}{2pt}\setlength{\belowdisplayskip}{2pt}
+  \setlength{\abovedisplayshortskip}{2pt}\setlength{\belowdisplayshortskip}{2pt}
+  \begin{columns}[c]
+    \begin{column}{0.57\textwidth}
+      \scriptsize
+      \begin{itemize}
+        \setlength{\itemsep}{2pt}
+        \item No two recommendations should be \hl{almost the same trade-off}: choose $K$ of the $n$ points of the
+          front so that the \hl{two closest} are as far apart as possible:
+          \[
+            \max_{S \subseteq \{1, \dots, n\},\ |S| = K} \ \ \min_{i, l \in S,\ i \neq l} \ \delta_{il}
+          \]
+        \item $\delta_{il}$: Euclidean distance between points $i$ and $l$, with each KPI rescaled to $[0, 1]$ on
+          the front.
+        \item \hl{Integer linear program}, with $y_i = 1$ if point $i$ is selected:
+          \[
+            \begin{aligned}
+              \max \quad & D \\
+              \text{s.t.} \quad & \textstyle\sum_{i} y_i = K, \quad y_i \in \{0, 1\}, \\
+              & D \le \delta_{il} + M\,(2 - y_i - y_l) \quad \forall\, i < l.
+            \end{aligned}
+          \]
+          If $i$ and $l$ are both selected, $D \le \delta_{il}$; otherwise $M$ switches the constraint off.
+        \item Solved \hl{exactly} by branch and bound (CBC): it discards the branches that cannot beat the best
+          solution found so far.
+      \end{itemize}
+    \end{column}
+    \begin{column}{0.41\textwidth}
+      \centering
+      % Illustrative example: four points of a front (both KPIs to minimize), K = 3.
+      % Distances: P1-P2 0.14, P1-P3 0.71, P3-P4 0.71, P2-P3 0.57, P2-P4 1.27, P1-P4 1.41.
+      \begin{tikzpicture}[x=2.6cm, y=2.6cm, >={Stealth[length=1.6mm]}]
+        \draw[->] (-0.35,-0.15) -- (1.25,-0.15) node[below left, font=\scriptsize] {KPI 1, rescaled};
+        \draw[->] (-0.35,-0.15) -- (-0.35,1.25) node[right, font=\scriptsize] {KPI 2, rescaled};
+        % distances, drawn as dimension lines beside the front
+        \draw[<->, Darkcandyapplered] (0.09,1.09) -- (0.59,0.59)
+          node[midway, above right, font=\scriptsize, inner sep=1pt] {0.71};
+        \draw[<->, Darkcandyapplered] (0.59,0.59) -- (1.09,0.09)
+          node[midway, above right, font=\scriptsize, inner sep=1pt] {0.71};
+        \draw[<->, gray!80!black, dashed] (-0.06,0.94) -- (0.04,0.84)
+          node[midway, below left, font=\scriptsize, inner sep=1pt] {0.14};
+        % the four points: selected in red, discarded in gray
+        \fill[gray!80!black] (0.1,0.9) circle (2.4pt);
+        \foreach \p in {(0,1),(0.5,0.5),(1,0)}
+          {\fill[Darkcandyapplered] \p circle (2.6pt); \draw[black, thick] \p circle (4.5pt);}
+        \node[font=\scriptsize, above left] at (0,1) {$P_1$};
+        \node[font=\scriptsize, right=2pt] at (0.1,0.9) {$P_2$};
+        \node[font=\scriptsize, below left] at (0.5,0.5) {$P_3$};
+        \node[font=\scriptsize, below left] at (1,0) {$P_4$};
+      \end{tikzpicture}
+
+      \vspace{0.15cm}
+      \scriptsize
+      $K = 3$: the best group is \hl{$\{P_1, P_3, P_4\}$}, with minimum distance 0.71.\\
+      Every group with both $P_1$ and $P_2$ has at most 0.14.
+    \end{column}
+  \end{columns}
+\end{frame}
+
+\begin{frame}{Extra: Why BAC Has Fewer Effective Recommendations}
+  \footnotesize
+  \begin{columns}[c]
+    \begin{column}{0.46\textwidth}
+      \begin{itemize}
+        \setlength{\itemsep}{2pt}
+        \item After $t_{\mathrm{split}}$, the running cases of BAC stand where there is \hl{little choice} of the
+          next step.
+        \item The recommended step is often the one that the case takes anyway: same activity and resource as
+          the next step of a baseline run in \hl{47.8\%} of the comparisons.
+        \item With or without it, the case goes on in the same way: the estimates differ by tiny amounts, which
+          still count as expected improvements, while in simulation the differences are random.
+        \item Requiring the case to be at least 5\% shorter: \hl{77.9\%} effective.
+      \end{itemize}
+    \end{column}
+    \begin{column}{0.52\textwidth}
+      \centering
+      \scriptsize
+      \setlength{\tabcolsep}{2.5pt}
+      \renewcommand{\arraystretch}{1.2}
+      \begin{tabular}{l rrrr}
+        \toprule
+         & \multicolumn{2}{c}{Same activity} & \multicolumn{2}{c}{Different activity} \\
+        \cmidrule(lr){2-3} \cmidrule(lr){4-5}
+        Log & same res. & diff.\ res. & same res. & diff.\ res. \\
+        \midrule
+        BAC          & 47.8 & 24.2 & 1.4 & 26.6 \\
+        BPIC2012     &  6.7 & 23.4 & 3.0 & 66.9 \\
+        bpi17-before &  4.3 & 51.2 & 0.4 & 44.1 \\
+        bpi17-after  &  3.5 & 42.6 & 0.6 & 53.3 \\
+        \bottomrule
+      \end{tabular}
+
+      \vspace{0.2cm}
+      Each recommendation compared with the first step after the prefix in each of the ten baseline runs (\%).
+    \end{column}
+  \end{columns}
 \end{frame}
 
 \end{document}
