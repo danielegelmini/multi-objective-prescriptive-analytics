@@ -1,0 +1,9 @@
+# Environment of step 0c (start-time estimation with Prosimos):  conda env create -f environment-start-time.yml
+name: start-time-estimation
+channels:
+  - conda-forge
+dependencies:
+  - python=3.12
+  - pip
+  - pip:
+      - -r requirements-start-time.txt

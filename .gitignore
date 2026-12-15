@@ -1,5 +1,6 @@
-# VS Code
+# Editors and assistants
 .vscode/
+.claude/
 
 # Virtual environments
 venv/

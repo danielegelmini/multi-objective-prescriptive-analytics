@@ -1,0 +1,8 @@
+# Environment of step 0c only (start-time estimation of Vinci et al., which simulates with Prosimos), Python 3.12.
+# Run step 0c with `python -s` so that packages installed for the user (outside the environment) are ignored.
+numpy==2.5.3
+pandas==2.3.3
+pix-framework==0.15.0
+pm4py==2.7.23.8
+prosimos==2.1.0
+scipy==1.18.1

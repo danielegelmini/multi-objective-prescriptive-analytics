@@ -1,0 +1,10 @@
+# Main environment (every step except 0c):  conda env create -f environment.yml
+name: prescriptive-pm
+channels:
+  - conda-forge
+dependencies:
+  - python=3.12
+  - graphviz          # the `dot` executable, to render the Petri nets
+  - pip
+  - pip:
+      - -r requirements.txt

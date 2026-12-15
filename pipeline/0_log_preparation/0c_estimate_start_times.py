@@ -4,8 +4,8 @@ Estimate the activity start times of a case-study log with the simulation-based 
 "Improving organizational processes in healthcare through simulation-driven resource allocation",
 AI in Medicine 176 (2026), Appendix A -- code in src/start_time_estimator/.
 
-!! Run it from the conda env `prosimos_env` (pix_env + prosimos 2.1.0), user site-packages disabled:
-!!     C:\\Users\\Utente\\.conda\\envs\\prosimos_env\\python.exe -s pipeline/0_log_preparation/0c_estimate_start_times.py
+!! Run it from the environment of environment-start-time.yml (prosimos 2.1.0), user site-packages disabled:
+!!     conda run -n start-time-estimation python -s pipeline/0_log_preparation/0c_estimate_start_times.py
 
 For each case study (files under outputs/0_log_preparation/<cs>/):
 
@@ -25,7 +25,7 @@ Usage
 -----
     python -s pipeline/0_log_preparation/0c_estimate_start_times.py
     python -s pipeline/0_log_preparation/0c_estimate_start_times.py --case_studies BPI12
-    C:\\Users\\Utente\\.conda\\envs\\prosimos_env\\python.exe -s pipeline/0_log_preparation/0c_estimate_start_times.py
+    conda run -n start-time-estimation python -s pipeline/0_log_preparation/0c_estimate_start_times.py
 """
 import argparse
 import json
