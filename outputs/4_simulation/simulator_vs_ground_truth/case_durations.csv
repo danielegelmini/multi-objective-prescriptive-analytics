@@ -1,0 +1,9 @@
+dataset,sample,cases,mean (d),median (d),std (d)
+BAC,whole real log,29029,16.2,8.6,31.3
+BAC,baseline runs,18760,14.3,7.8,26.4
+BPIC2012,whole real log,4685,18.6,15.1,11.4
+BPIC2012,baseline runs,6230,21.0,16.5,13.8
+bpi17-before,whole real log,12121,20.2,16.1,12.6
+bpi17-before,baseline runs,12180,21.6,17.7,13.9
+bpi17-after,whole real log,14066,21.9,19.9,12.2
+bpi17-after,baseline runs,18400,23.6,21.3,13.8

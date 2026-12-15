@@ -1,0 +1,1 @@
+BPI12: 601 prefixes with recommendations, 978 points on disk, 978 regenerated; prefixes with a different SET of points: 0; (case, rank) slots with another point only because of the rank order: 569

@@ -1,0 +1,414 @@
+#!/usr/bin/env python3
+"""
+Experiment helper: build a *fully simulated* training set for a case study.
+
+Motivation
+----------
+The downstream numbers for BPI12 do not reconcile the way we expect. To isolate
+whether the prosit simulator is the cause, this script replaces the real training
+log with a synthetic one: it draws exactly as many brand-new traces as the real
+training split contains, straight from the simulation parameters already
+discovered from the original event log (control-flow weights, resource/calendar
+model, execution/waiting/arrival time distributions, trace-attribute marginals).
+No historical prefix is replayed -- every trace starts from the Petri net's
+initial marking and is simulated to completion.
+
+The models can then be retrained on this synthetic training set (step 2) and
+evaluated against the *real* test set, so any gap between "trained on real data"
+and "trained on simulated data" is attributable to the simulator.
+
+What it produces (the target is a case study of the pipeline, like the real ones)
+--------------------------------------------------------------------------------
+under outputs/0_log_preparation/<target_case_study>/:
+  * log_<target_case_study>.xes        -- the raw simulated event log
+  * simulated_event_log.csv            -- same, flat CSV, for quick inspection
+under outputs/1_preprocessing/<target_case_study>/:
+  * preprocessed_data.csv              -- after the standard feature pipeline
+  * train_data.csv                     -- 100% of the simulated traces (this is
+                                          the whole point: no train/test split is
+                                          applied to the synthetic data)
+  * test_data.csv / test_log.csv /
+    test_log_with_last_act.csv         -- copied unchanged from the REAL source
+                                          case study (the time target is the raw
+                                          remaining time in days since 2026-10-12,
+                                          no sigmoid_mm to recompute)
+                                          (--no-reuse_source_test to skip)
+
+It simulates with the SOURCE case study's simulator (its fitness-1 Petri net and the simulation parameters
+discovered from its log, cached under outputs/4_simulation/<source>/simulator/ -- with --max_depth_tree N > 0 in a
+separate cache, simulator_params_<source>_<net>_depth<N>.json). It does not touch the per-case-study configuration
+(common/config.py: features, forbidden activities, outcome activity), where the target must already be listed.
+
+Usage (from the repository root)
+-----
+    python experiments/fully_simulated_bpi12/generate_simulated_training_set.py
+    python experiments/fully_simulated_bpi12/generate_simulated_training_set.py --source_case_study BPI12 --target_case_study BPI12_sim --max_depth_tree 3
+    python experiments/fully_simulated_bpi12/generate_simulated_training_set.py --n_train_traces 3737 --seed 7
+    python experiments/fully_simulated_bpi12/generate_simulated_training_set.py --force_rediscover   # ignore the params cache
+"""
+import argparse
+import math
+import shutil
+import sys
+import warnings
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+import pm4py
+
+from common import config, paths
+from prosit.simulator import SimulatorParameters, SimulatorEngine
+from simulation.simulator_discovery import load_or_discover_parameters
+
+from preprocessing.get_features import get_features
+from preprocessing.pre_processing_functions import (
+    getting_total_time,
+    preprocessing_activity_frequency,
+    add_next_act_res,
+    prepare_data_and_add_features,
+    data_labelling,
+)
+
+warnings.filterwarnings("ignore")
+
+CASE_ID_NAME = config.case_id_name
+START_DATE_NAME = config.start_date_name
+END_DATE_NAME = config.end_date_name
+ACTIVITY_COLUMN_NAME = config.activity_column_name
+RESOURCE_COLUMN_NAME = config.resource_column_name
+DATE_FORMAT = "%Y-%m-%d %H:%M:%S.%f"
+
+
+def parse_args():
+    parser = argparse.ArgumentParser(
+        description="Generate a fully simulated training set for a case study."
+    )
+    parser.add_argument("--source_case_study", type=str, default="BPI12",
+                        help="Case study whose discovered simulation parameters, Petri net, "
+                             "training-set size and real test set are used (default: BPI12).")
+    parser.add_argument("--target_case_study", type=str, default="BPI12_sim",
+                        help="Output case study (default: BPI12_sim); it must be listed in common/config.py.")
+    parser.add_argument("--n_train_traces", type=int, default=None,
+                        help="Number of simulated traces to keep as training data. "
+                             "Defaults to the distinct-case count of the source train_data.csv.")
+    parser.add_argument("--label_rule", type=str, default=None,
+                        help="Case-study key passed to data_labelling() for the outcome label "
+                             "(default: --source_case_study). Use it because the target folder "
+                             "name is not known to data_labelling().")
+    parser.add_argument("--t_start", type=str, default=None,
+                        help="Arrival timestamp of the first simulated trace "
+                             "(e.g. '2011-10-01 00:38:44'). Defaults to the earliest "
+                             "start:timestamp of the source event log.")
+    parser.add_argument("--oversample", type=float, default=1.0,
+                        help="Simulate ceil(n_train_traces * oversample) traces (default: 1.0, i.e. "
+                             "simulate exactly n_train_traces, no surplus). trim_to_exact() still runs "
+                             "afterwards as a safety net -- if the feature pipeline happens to lose a "
+                             "few traces for any reason, it randomly subsamples whatever remains down "
+                             "to n_train_traces, and warns instead of failing if fewer survived than "
+                             "the target. Raise this above 1.0 only if you've observed real losses for "
+                             "a given case study/net; empirically (BPI12_sim) the '>3 events' "
+                             "filter alone drops ~0 traces, so oversampling was pure surplus there.")
+    parser.add_argument("--seed", type=int, default=42,
+                        help="Seed for the simulator's RNG and the final trim (default: 42). "
+                             "Note: the prosit simulator has residual run-to-run variation from "
+                             "hash-seed-dependent ordering; set PYTHONHASHSEED=0 in the environment "
+                             "as well if you need bit-for-bit reproducibility.")
+    parser.add_argument("--reuse_source_test", dest="reuse_source_test", action="store_true", default=True,
+                        help="Copy the source case study's test_data.csv / test_log.csv / "
+                             "test_log_with_last_act.csv into the target (default: on).")
+    parser.add_argument("--no-reuse_source_test", dest="reuse_source_test", action="store_false",
+                        help="Do not touch the target's test files.")
+    parser.add_argument("--force_rediscover", action="store_true",
+                        help="Ignore any cached simulation parameters and re-run discovery "
+                             "from the source .xes event log.")
+    parser.add_argument("--max_depth_tree", type=int, default=0,
+                        help="0 (default) discovers CONTEXT-INDEPENDENT simulation parameters: a "
+                             "single global empirical probability per transition/duration, "
+                             "ignoring case history and attributes entirely (rules_mode=False, "
+                             "the 4a_discover_simulator.py default is 3 -- see "
+                             "prosit/discovery/cf_discovery.py's 'if not max_depths_cv' branch). "
+                             ">0 discovers a small decision tree per transition/activity/resource, "
+                             "CONDITIONED on case history and attributes (rules_mode=True) -- this "
+                             "is what lets simulated routing actually depend on the case instead of "
+                             "drawing from fixed odds. Cached separately from the depth-0 params "
+                             "(simulator_params_<source>_depth<N>.json), so the depth-0 cache used "
+                             "elsewhere in the pipeline is never touched.",
+                        )
+    parser.add_argument("--pnml_path", type=str, default=None,
+                        help="Override the Petri net used for discovery+simulation (default: "
+                             "outputs/0_log_preparation/<source>/petri_net_fitness1_<source>.pnml, the "
+                             "net step 4 simulates; e.g. petri_net_bestfscore_<source>.pnml for the Split Miner "
+                             "net used before 2026-10-09). The simulation-parameters cache filename includes "
+                             "the pnml's stem, so every net's discovery is cached separately.")
+    return parser.parse_args()
+
+
+def load_simulator(source_case_study: str, force_rediscover: bool,
+                   max_depth_tree: int = 0, pnml_path: str | None = None) -> SimulatorEngine:
+    """Rebuild the SimulatorEngine for the source case study from its Petri net and its
+    (cached, or freshly discovered) simulation parameters (simulation/simulator_discovery.py, the same
+    functions as 4a_discover_simulator.py; same default net, petri_net_fitness1_<source>.pnml, and cache naming).
+
+    max_depth_tree selects the discovery mode (see parse_args' help) and the cache filename, so
+    a depth>0 (context-dependent, "rules") discovery never overwrites the cache steps 4-5 read
+    for the source case study. pnml_path, when given, overrides which .pnml is used (relative paths
+    are taken under outputs/0_log_preparation/<source>/); the cache filename then also includes the
+    net's own stem, so a patched net's discovery is never confused with the original net's.
+    """
+    if pnml_path:
+        resolved_pnml_path = Path(pnml_path)
+        if not resolved_pnml_path.is_absolute():
+            resolved_pnml_path = paths.log_preparation_dir(source_case_study) / resolved_pnml_path
+    else:
+        # the same net step 4 simulates by default (see simulation/simulator_discovery.PETRI_NETS)
+        resolved_pnml_path = paths.petri_net(source_case_study, "fitness1")
+
+    # the cache is named after the net (and the depth), as in step 4: two nets never share their parameters
+    params_cache_path = paths.simulator_params(source_case_study, resolved_pnml_path, max_depth_tree)
+    # a cache without the time-first models is rediscovered, so the generated traces come from the same
+    # simulator used for the recommendations
+    params = load_or_discover_parameters(source_case_study, resolved_pnml_path, params_cache_path,
+                                         max_depth_tree=max_depth_tree, force_rediscover=force_rediscover,
+                                         require_time_first=True)
+    return SimulatorEngine(params)
+
+
+def collapse_trace_attribute_dummies(df: pd.DataFrame, params: SimulatorParameters) -> pd.DataFrame:
+    """The simulator emits every categorical trace attribute as a block of one-hot
+    columns ('AMOUNT_REQ = 20000', 'AMOUNT_REQ = 5000', ...). Collapse each block
+    back to the single raw column ('AMOUNT_REQ') the preprocessing pipeline and
+    get_features() expect."""
+    df = df.copy()
+    for attr in params.label_data_attributes_categorical:
+        prefix = f"{attr} = "
+        dummies = [c for c in df.columns if c.startswith(prefix)]
+        if not dummies:
+            continue
+        active = df[dummies].to_numpy().argmax(axis=1)
+        df[attr] = [dummies[i][len(prefix):] for i in active]
+        df = df.drop(columns=dummies)
+        print(f"Collapsed {len(dummies)} '{prefix}...' dummy columns into '{attr}'.")
+    return df
+
+
+def simulate_event_log(engine: SimulatorEngine, n_sim: int, t_start: pd.Timestamp,
+                       seed: int, params: SimulatorParameters) -> pd.DataFrame:
+    """Simulate n_sim fresh traces from scratch and return a flat event log with the
+    standard columns plus the raw trace-attribute column(s)."""
+    import random
+    random.seed(seed)
+    np.random.seed(seed)
+
+    print(f"\nSimulating {n_sim} traces from scratch (t_start={t_start})...")
+    sim = engine.apply(n_traces=n_sim, t_start=t_start.to_pydatetime())
+    sim = collapse_trace_attribute_dummies(sim, params)
+
+    # Drop the simulator-only 'enabled:timestamp'; keep the event-log columns in the
+    # canonical order, trace attributes last (same layout as the real .xes once flattened).
+    attr_cols = [c for c in params.label_data_attributes if c in sim.columns]
+    ordered = [CASE_ID_NAME, ACTIVITY_COLUMN_NAME, RESOURCE_COLUMN_NAME,
+               START_DATE_NAME, END_DATE_NAME] + attr_cols
+    sim = sim[ordered].copy()
+
+    # Give the synthetic cases an unmistakable id so they can never be confused with
+    # (or collide with) real case ids in any later concatenation/analysis.
+    width = len(str(sim[CASE_ID_NAME].nunique()))
+    renumber = {cid: f"SIM_{i + 1:0{width}d}"
+                for i, cid in enumerate(sim[CASE_ID_NAME].drop_duplicates())}
+    sim[CASE_ID_NAME] = sim[CASE_ID_NAME].map(renumber)
+
+    sim = sim.sort_values([START_DATE_NAME, END_DATE_NAME]).reset_index(drop=True)
+    print(f"  -> {len(sim)} events, {sim[CASE_ID_NAME].nunique()} traces, "
+          f"span {sim[START_DATE_NAME].min()} .. {sim[END_DATE_NAME].max()}")
+    return sim
+
+
+def write_xes(sim: pd.DataFrame, path: Path) -> None:
+    formatted = pm4py.format_dataframe(
+        sim.copy(), case_id=CASE_ID_NAME, activity_key=ACTIVITY_COLUMN_NAME,
+        timestamp_key=END_DATE_NAME, start_timestamp_key=START_DATE_NAME,
+    )
+    # format_dataframe's helper columns (row indices, and a start_timestamp copy of start:timestamp) are not
+    # attributes of the log: written to the .xes, the simulator's discovery (step 4) would take them as features
+    formatted = formatted.drop(columns=["@@index", "@@case_index", "start_timestamp"], errors="ignore")
+    pm4py.write_xes(formatted, str(path))
+    print(f"Wrote {path}")
+
+
+def run_feature_pipeline(sim: pd.DataFrame, label_rule: str) -> pd.DataFrame:
+    """Reproduce 1_preprocessing.py's data_pre_processing() on an in-memory event
+    log, with the outcome label computed for `label_rule` (the target folder name is
+    unknown to data_labelling)."""
+    data = sim.copy()
+    ordered_cols = [CASE_ID_NAME, ACTIVITY_COLUMN_NAME, RESOURCE_COLUMN_NAME,
+                    START_DATE_NAME, END_DATE_NAME]
+    remaining_cols = [c for c in data.columns if c not in ordered_cols]
+    data = data[ordered_cols + remaining_cols]
+
+    df = pm4py.utils.format_dataframe(
+        data, case_id=CASE_ID_NAME, activity_key=ACTIVITY_COLUMN_NAME,
+        timestamp_key=END_DATE_NAME, start_timestamp_key=START_DATE_NAME,
+    )
+    df["time_timestamp"] = df[END_DATE_NAME]
+    df = df.drop(columns=["@@index", "@@case_index"])
+
+    print("...adding total time...")
+    df = getting_total_time(df, CASE_ID_NAME, START_DATE_NAME, END_DATE_NAME)
+    print("...adding activity frequency...")
+    df = preprocessing_activity_frequency(df, ACTIVITY_COLUMN_NAME, CASE_ID_NAME, START_DATE_NAME)
+    print("...adding next activity and next resource...")
+    df = add_next_act_res(df, ACTIVITY_COLUMN_NAME, RESOURCE_COLUMN_NAME, CASE_ID_NAME)
+
+    print("...adding features...")
+    case_id_position = df.columns.get_loc(CASE_ID_NAME)
+    start_date_position = df.columns.get_loc(START_DATE_NAME)
+    end_date_position = df.columns.get_loc(END_DATE_NAME)
+    df = prepare_data_and_add_features(df, case_id_position, start_date_position,
+                                      DATE_FORMAT, end_date_position)
+
+    print(f"...adding outcome label (rule: {label_rule})...")
+    df = data_labelling(df, label_rule)
+    if "label" not in df.columns:
+        raise SystemExit(
+            f"data_labelling('{label_rule}') did not produce a 'label' column. "
+            f"Pass --label_rule with one of the keys data_labelling knows "
+            f"(bpi12, bpi17_before, bpi17_after, bac)."
+        )
+
+    # Drop cases with <= 3 events (not meaningful for recommendation), same as the pipeline.
+    df = df[df.groupby(CASE_ID_NAME)[CASE_ID_NAME].transform("count") > 3].reset_index(drop=True)
+
+    df = df.rename(columns={"time_timestamp": END_DATE_NAME, "start_timestamp": START_DATE_NAME,
+                            "leadtime": "total_time"})
+    del df["time_from_midnight"]
+    return df
+
+
+def reconcile_activity_columns(df: pd.DataFrame, source_case_study: str) -> pd.DataFrame:
+    """Guarantee every '# ACTIVITY=' column get_features(source) references exists, even
+    if the simulated log happened not to contain that activity at all (fill with 0)."""
+    _, _, _, continuous_features, _, _ = get_features(source_case_study)
+    expected = [c for c in continuous_features if c.startswith("# ACTIVITY=")]
+    missing = [c for c in expected if c not in df.columns]
+    for c in missing:
+        df[c] = 0
+    if missing:
+        print(f"NOTE: simulated log had no events for {missing} -- added as all-zero columns.")
+    return df
+
+
+def match_column_order(df: pd.DataFrame, reference_csv: Path) -> pd.DataFrame:
+    """Reorder df's columns to match an existing reference CSV (same column set expected),
+    so the synthetic files are drop-in comparable with the real ones. Columns not present
+    in the reference are appended in their current order."""
+    if not reference_csv.exists():
+        return df
+    ref_cols = list(pd.read_csv(reference_csv, nrows=0).columns)
+    ordered = [c for c in ref_cols if c in df.columns]
+    extra = [c for c in df.columns if c not in ordered]
+    if extra:
+        print(f"NOTE: columns not in {reference_csv.name}, appended last: {extra}")
+    return df[ordered + extra]
+
+
+def trim_to_exact(df: pd.DataFrame, n_target: int, seed: int) -> pd.DataFrame:
+    """Keep exactly n_target traces (random subset, seeded). Warn if fewer are available."""
+    ids = df[CASE_ID_NAME].drop_duplicates().tolist()
+    if len(ids) < n_target:
+        print(f"WARNING: only {len(ids)} traces survived preprocessing (< target {n_target}). "
+              f"Re-run with a larger --oversample.")
+        return df
+    keep = set(pd.Series(ids).sample(n=n_target, random_state=seed))
+    return df[df[CASE_ID_NAME].isin(keep)].reset_index(drop=True)
+
+
+def build_test_files(target_dir: Path, source_dir: Path) -> None:
+    """Copy the source case study's test frames into the target unchanged. The time target is
+    the raw remaining time in days (since 2026-10-12), the same for every model: no sigmoid_mm /
+    outcome to recompute from the simulated-train scaler any more."""
+    for name in ("test_data.csv", "test_log.csv", "test_log_with_last_act.csv"):
+        src = source_dir / name
+        if not src.exists():
+            print(f"NOTE: {src} not found -- skipping {name}.")
+            continue
+        df = pd.read_csv(src)
+        df.to_csv(target_dir / name, index=False)
+        print(f"Wrote {target_dir / name}  (copied from {src.name})")
+
+
+def main():
+    args = parse_args()
+    source_case_study = args.source_case_study
+    target_case_study = args.target_case_study
+    label_rule = args.label_rule or source_case_study
+
+    source_dir = paths.preprocessing_dir(source_case_study)  # train / test sets of the real case study
+    target_dir = paths.ensure_dir(paths.preprocessing_dir(target_case_study))
+    target_log_dir = paths.ensure_dir(paths.log_preparation_dir(target_case_study))
+
+    if not source_dir.exists():
+        raise SystemExit(f"Source case study folder not found: {source_dir}")
+
+    # --- training-set size -------------------------------------------------
+    if args.n_train_traces is not None:
+        n_target = args.n_train_traces
+    else:
+        src_train = pd.read_csv(source_dir / "train_data.csv", usecols=[CASE_ID_NAME])
+        n_target = int(src_train[CASE_ID_NAME].nunique())
+    print(f"Target simulated training traces: {n_target}")
+
+    # --- t_start ---------------------------------------------------------
+    if args.t_start is not None:
+        t_start = pd.Timestamp(args.t_start)
+    else:
+        src_log = pd.read_csv(source_dir / "preprocessed_data.csv", usecols=[START_DATE_NAME])
+        t_start = pd.to_datetime(src_log[START_DATE_NAME], format="mixed").min().tz_localize(None)
+    print(f"First-arrival timestamp: {t_start}")
+
+    # --- simulate --------------------------------------------------------
+    engine = load_simulator(source_case_study, args.force_rediscover, args.max_depth_tree, args.pnml_path)
+    n_sim = math.ceil(n_target * args.oversample)
+    sim = simulate_event_log(engine, n_sim, t_start, args.seed, engine.simulation_parameters)
+
+    write_xes(sim, target_log_dir / f"log_{target_case_study}.xes")
+    sim.to_csv(target_log_dir / "simulated_event_log.csv", index=False)
+    print(f"Wrote {target_log_dir / 'simulated_event_log.csv'}")
+
+    # --- feature pipeline ----------------------------------------------
+    print("\n" + "=" * 60)
+    print(" FEATURE PIPELINE ")
+    print("=" * 60)
+    feats = run_feature_pipeline(sim, label_rule)
+    feats = reconcile_activity_columns(feats, source_case_study)
+    feats = trim_to_exact(feats, n_target, args.seed)
+    feats = match_column_order(feats, source_dir / "preprocessed_data.csv")
+    feats.to_csv(target_dir / "preprocessed_data.csv", index=False)
+    print(f"Wrote {target_dir / 'preprocessed_data.csv'}  "
+          f"({feats[CASE_ID_NAME].nunique()} traces, {len(feats)} events)")
+
+    # --- training set (the time target is the raw remaining time, no normalization since 2026-10-12) --
+    train_data = feats.copy()
+    train_data = match_column_order(train_data, source_dir / "train_data.csv")
+    train_data.to_csv(target_dir / "train_data.csv", index=False)
+    print(f"Wrote {target_dir / 'train_data.csv'}  "
+          f"(100% of the simulated traces: {train_data[CASE_ID_NAME].nunique()})")
+
+    # --- test set ------------------------------------------------------
+    if args.reuse_source_test:
+        print("\n" + "=" * 60)
+        print(" TEST SET (from real source case study) ")
+        print("=" * 60)
+        build_test_files(target_dir, source_dir)
+
+    print("\n" + "*" * 60)
+    print(" DONE ")
+    print("*" * 60)
+    print(f"Next: train on the synthetic set with\n"
+          f"  python pipeline/2_predictive_models/2a_train_models.py --case_studies {target_case_study}\n"
+          f"('{target_case_study}' must be listed in common/config.py and in data_labelling.)")
+
+
+if __name__ == "__main__":
+    main()
+

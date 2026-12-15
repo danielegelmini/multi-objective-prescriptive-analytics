@@ -1,0 +1,5 @@
+dataset,n_cases,n_method_usable,true_RT_median_d,baseline_resid_median_d,baseline_resid_mean_d,method_resid_median_d,method_resid_mean_d
+BAC,1871,1871,6.6,-0.11,6.54,0.14,7.17
+BPIC2012,601,601,18.09,3.27,3.63,4.0,5.06
+bpi17-before,1168,1168,30.38,8.66,7.74,13.36,11.59
+bpi17-after,1799,1799,24.85,5.68,4.71,8.71,7.71
