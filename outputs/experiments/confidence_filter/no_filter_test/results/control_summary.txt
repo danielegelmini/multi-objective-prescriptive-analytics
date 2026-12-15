@@ -1,4 +1,0 @@
-BAC: 1871 prefixes with recommendations, 2293 points on disk, 2293 regenerated; prefixes with a different SET of points: 0; (case, rank) slots with another point only because of the rank order: 334
-BPI12: 601 prefixes with recommendations, 978 points on disk, 978 regenerated; prefixes with a different SET of points: 0; (case, rank) slots with another point only because of the rank order: 569
-bpi17_before: 1168 prefixes with recommendations, 1436 points on disk, 1436 regenerated; prefixes with a different SET of points: 0; (case, rank) slots with another point only because of the rank order: 121
-bpi17_after: 1799 prefixes with recommendations, 2345 points on disk, 2345 regenerated; prefixes with a different SET of points: 3; (case, rank) slots with another point only because of the rank order: 308

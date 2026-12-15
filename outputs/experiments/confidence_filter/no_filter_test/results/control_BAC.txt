@@ -1,1 +1,0 @@
-BAC: 1871 prefixes with recommendations, 2293 points on disk, 2293 regenerated; prefixes with a different SET of points: 0; (case, rank) slots with another point only because of the rank order: 334

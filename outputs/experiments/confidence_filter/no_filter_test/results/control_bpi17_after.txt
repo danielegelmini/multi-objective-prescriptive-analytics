@@ -1,1 +1,0 @@
-bpi17_after: 1799 prefixes with recommendations, 2345 points on disk, 2345 regenerated; prefixes with a different SET of points: 3; (case, rank) slots with another point only because of the rank order: 308
